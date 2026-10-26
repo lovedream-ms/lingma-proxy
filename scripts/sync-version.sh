@@ -69,10 +69,10 @@ fs.writeFileSync(
 );
 
 replaceBetween(
-  'README.md',
+  'README.zh-CN.md',
   '<!-- VERSION:CURRENT:BEGIN -->',
   '<!-- VERSION:CURRENT:END -->',
-  `Current desktop app version: \`v${version}\`.\n\nThe canonical source is [VERSION](./VERSION). Run \`./scripts/sync-version.sh\` to propagate it into [desktop/wails.json](./desktop/wails.json), the desktop UI, and release-facing docs.`
+  `当前桌面应用版本：\`v${version}\`。\n\n版本号以 [VERSION](./VERSION) 为准。运行 \`./scripts/sync-version.sh\`，将版本同步到 [desktop/wails.json](./desktop/wails.json)、桌面 UI 和发布文档。`
 );
 
 replaceRegex(
