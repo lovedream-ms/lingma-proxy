@@ -657,10 +657,23 @@ func (s *Service) generateRemoteWithModel(
 		return nil, emitted, err
 	}
 	if len(req.Tools) > 0 {
+		rawOutput := remoteDiagnosticOutput(req, remoteResult)
 		normalizeErr := normalizeRemoteToolResult(req, remoteResult)
 		needsRetry := normalizeErr != nil || (len(remoteResult.ToolCalls) == 0 &&
 			shouldRetryRemoteNativeTool(req, remoteResult.Text))
-		if needsRetry && !emitted && req.ToolChoice.Mode != "none" && !req.toolLoopCorrection {
+		repair := "not_needed"
+		if needsRetry {
+			repair = "skipped_after_emission"
+			if !emitted {
+				repair = "disabled_by_tool_policy"
+			}
+		}
+		canRepair := needsRetry && !emitted && req.ToolChoice.Mode != "none" && !req.toolLoopCorrection
+		if canRepair {
+			repair = "attempted"
+		}
+		recordRemoteDiagnostic(ctx, model, "initial", repair, rawOutput, remoteResult, normalizeErr)
+		if canRepair {
 			repairPrompt, promptErr := buildLingmaPrompt(req, SessionModeFresh, true)
 			if promptErr != nil {
 				return nil, emitted, promptErr
@@ -679,13 +692,17 @@ func (s *Service) generateRemoteWithModel(
 				// Repair uses action blocks without competing native definitions.
 			}, nil)
 			if retryErr != nil {
+				recordRemoteDiagnostic(ctx, model, "repair", "failed", "", nil, retryErr)
 				return nil, emitted, retryErr
 			}
-			if err := normalizeRemoteToolResult(req, retryResult); err != nil {
-				return nil, emitted, err
+			retryOutput := remoteDiagnosticOutput(req, retryResult)
+			repairErr := normalizeRemoteToolResult(req, retryResult)
+			if repairErr == nil && len(retryResult.ToolCalls) == 0 {
+				repairErr = errors.New("tool repair failed: no valid tool call after one retry")
 			}
-			if len(retryResult.ToolCalls) == 0 {
-				return nil, emitted, errors.New("tool repair failed: no valid tool call after one retry")
+			recordRemoteDiagnostic(ctx, model, "repair", "completed", retryOutput, retryResult, repairErr)
+			if repairErr != nil {
+				return nil, emitted, repairErr
 			}
 			remoteResult = retryResult
 		} else if normalizeErr != nil {
@@ -2058,4 +2075,29 @@ func remoteModelDisplayName(model string) string {
 	default:
 		return model
 	}
+}
+
+// Capture before normalization mutates tool calls or removes action blocks.
+func remoteDiagnosticOutput(req ChatRequest, result *remote.ChatResult) string {
+	names := make([]string, 0, len(req.Tools))
+	for _, tool := range req.Tools {
+		names = append(names, tool.Name)
+	}
+	raw, _ := json.Marshal(map[string]any{"text": result.Text, "tool_calls": result.ToolCalls, "advertised_tools": names, "tool_choice": req.ToolChoice})
+	return string(raw)
+}
+
+func recordRemoteDiagnostic(ctx context.Context, model, phase, repair, output string, result *remote.ChatResult, err error) {
+	a := observe.UpstreamAttempt{Phase: phase, Model: model, Repair: repair, Output: output, Outcome: "accepted"}
+	if err != nil {
+		a.Outcome = "rejected"
+		a.Error = err.Error()
+	}
+	if result != nil {
+		a.RequestID = result.RequestID
+		a.InputTokens = result.InputTokens
+		a.OutputTokens = result.OutputTokens
+		a.UsageEstimated = result.InputTokensEstimated || result.OutputTokensEstimated
+	}
+	observe.RecordUpstream(ctx, a)
 }

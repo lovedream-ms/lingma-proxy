@@ -13,7 +13,24 @@ type Event struct {
 	WaitMS    int64  `json:"waitMs,omitempty"`
 }
 
+type UpstreamAttempt struct {
+	Phase          string `json:"phase"`
+	Model          string `json:"model"`
+	RequestID      string `json:"requestId,omitempty"`
+	Outcome        string `json:"outcome"`
+	Error          string `json:"error,omitempty"`
+	Repair         string `json:"repair,omitempty"`
+	Output         string `json:"output,omitempty"`
+	OutputBytes    int    `json:"outputBytes"`
+	InputTokens    int    `json:"inputTokens"`
+	OutputTokens   int    `json:"outputTokens"`
+	UsageEstimated bool   `json:"usageEstimated,omitempty"`
+	ElapsedMS      int64  `json:"elapsedMs"`
+}
+
 type Snapshot struct {
+	UpstreamAttempts []UpstreamAttempt `json:"upstreamAttempts,omitempty"`
+
 	InputTokens  int    `json:"inputTokens"`
 	OutputTokens int    `json:"outputTokens"`
 	UsageKnown   bool   `json:"usageKnown"`
@@ -36,6 +53,7 @@ type Trace struct {
 	mu        sync.Mutex
 	start     time.Time
 	queueDone bool
+	sanitize  func(string) string
 	data      Snapshot
 }
 type contextKey struct{}
@@ -49,6 +67,7 @@ func (t *Trace) Snapshot() Snapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	out := t.data
+	out.UpstreamAttempts = append([]UpstreamAttempt(nil), out.UpstreamAttempts...)
 	out.ElapsedMS = time.Since(t.start).Milliseconds()
 	out.Events = append([]Event{}, out.Events...)
 	return out
@@ -108,5 +127,34 @@ func Fail(ctx context.Context, code, message, action string) {
 		t.data.ErrorCode = code
 		t.data.ErrorMessage = message
 		t.data.Action = action
+	}
+}
+
+// ConfigureCapture installs the request's body logging policy before generation.
+func ConfigureCapture(ctx context.Context, sanitize func(string) string) {
+	if t, ok := ctx.Value(contextKey{}).(*Trace); ok {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.sanitize = sanitize
+	}
+}
+
+func RecordUpstream(ctx context.Context, attempt UpstreamAttempt) {
+	if t, ok := ctx.Value(contextKey{}).(*Trace); ok {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if len(t.data.UpstreamAttempts) >= 8 {
+			return
+		}
+		attempt.ElapsedMS = time.Since(t.start).Milliseconds()
+		attempt.OutputBytes = len(attempt.Output)
+		if t.sanitize != nil {
+			attempt.Output = t.sanitize(attempt.Output)
+			attempt.Error = t.sanitize(attempt.Error)
+		} else {
+			attempt.Output = ""
+			attempt.Error = ""
+		}
+		t.data.UpstreamAttempts = append(t.data.UpstreamAttempts, attempt)
 	}
 }

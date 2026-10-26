@@ -326,6 +326,15 @@ onUnmounted(() => {
             <p>{{ selectedDetail.diagnosis?.message }} {{ selectedDetail.diagnosis?.action }}</p>
             <div v-for="(event, i) in selectedDetail.trace.events" :key="i">{{ event.elapsedMs }} ms · {{ stageLabel(event.stage) }} {{ event.model }} <span v-if="event.waitMs">（等待 {{ event.waitMs }} ms）</span></div>
           </div>
+          <div class="detail-section" v-if="selectedDetail?.trace?.upstreamAttempts?.length">
+            <h3>上游工具诊断</h3>
+            <p>包含校验前的上游输出与纠偏结果；正文按日志模式保留、脱敏并限长，不包含思考正文。</p>
+            <div v-for="(attempt, i) in selectedDetail.trace.upstreamAttempts" :key="i">
+              <p>{{ i + 1 }} · {{ attempt.phase }} · {{ attempt.model }} · {{ attempt.outcome }} · {{ attempt.repair }}</p>
+              <p>{{ attempt.error }} · 输入 {{ attempt.inputTokens }} / 输出 {{ attempt.outputTokens }} token<span v-if="attempt.usageEstimated">（估算）</span> · 原始输出 {{ attempt.outputBytes }} bytes</p>
+              <JsonViewer :body="attempt.output" empty-text="正文未保留（日志策略）" />
+            </div>
+          </div>
           <div class="detail-section">
             <div class="detail-toolbar">
               <h3>请求内容</h3>

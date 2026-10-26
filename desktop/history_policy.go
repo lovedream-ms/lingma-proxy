@@ -39,6 +39,7 @@ func (a *App) pruneHistoryLocked() {
 			continue
 		}
 		failed := record.StatusCode >= 400 || record.Diagnosis.Status == "error"
+		record.Trace = httpapi.SanitizeTrace(record.Trace, cfg.LogMode, failed, cfg.LogBodyMaxBytes)
 		if cfg.LogMode == "metadata" || cfg.LogMode == "errors" && !failed {
 			record.ReqBody = ""
 			record.RespBody = ""

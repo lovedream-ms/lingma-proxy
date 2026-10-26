@@ -12,7 +12,7 @@ func (s *Server) Activity() []observe.Snapshot {
 	defer s.activeMu.Unlock()
 	out := []observe.Snapshot{}
 	for _, trace := range s.active {
-		out = append(out, trace.Snapshot())
+		out = append(out, SanitizeTrace(trace.Snapshot(), "metadata", false, 2048))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

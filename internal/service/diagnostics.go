@@ -43,6 +43,8 @@ func DiagnoseError(err error) Diagnostic {
 		d = Diagnostic{"timeout", "error", "等待上游超时", "检查网络、IPC 运行状态和超时设置"}
 	case errors.As(err, &network):
 		d = Diagnostic{"network", "error", "网络连接失败", "检查网络、代理地址及上游服务"}
+	case strings.Contains(err.Error(), "unrecognized tool action"), strings.Contains(err.Error(), "tool repair failed"), strings.Contains(err.Error(), "tool_choice requires"), strings.Contains(err.Error(), "tool contract"):
+		d = Diagnostic{"tool_protocol_error", "error", "模型输出未通过工具协议校验", "查看请求详情中的上游工具诊断及纠偏结果，或导出反馈包"}
 	case strings.Contains(strings.ToLower(err.Error()), "credential"):
 		d = Diagnostic{"credentials_missing", "error", "无法读取登录凭据", "在 Lingma / QoderCN 登录，或选择有效的导出凭据文件"}
 	}

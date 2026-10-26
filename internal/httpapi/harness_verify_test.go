@@ -301,3 +301,48 @@ func TestNonStreamingChatPreservesUpstreamReasoning(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyHarnessRejectedOutputDiagnostics(t *testing.T) {
+	s, count := verifyHarnessServer(t, func(n int, payload map[string]any) []map[string]any {
+		return []map[string]any{verifyDelta(map[string]any{"content": "```json action\n{\"tool\":\"missing_tool\",\"parameters\":{\"password\":\"secret-example\"}}\n```"})}
+	})
+	body := verifyHarnessRequestBody(t, s, verifyHarnessRequest)
+	if count.Load() != 2 || !strings.Contains(body, "unrecognized tool action") {
+		t.Fatalf("unexpected retry: %d %s", count.Load(), body)
+	}
+	records := s.records
+	if len(records) != 1 {
+		t.Fatalf("records: %d", len(records))
+	}
+	attempts := records[0].Trace.UpstreamAttempts
+	raw, _ := json.Marshal(attempts)
+	if len(attempts) != 2 || attempts[0].Phase != "initial" || attempts[1].Phase != "repair" || !strings.Contains(string(raw), "missing_tool") || strings.Contains(string(raw), "secret-example") || !strings.Contains(string(raw), "advertised_tools") {
+		t.Fatalf("diagnostics missing or unsafe: %s", raw)
+	}
+	if records[0].Diagnosis.Code != "tool_protocol_error" {
+		t.Fatalf("wrong diagnosis: %#v", records[0].Diagnosis)
+	}
+	filtered := SanitizeTrace(records[0].Trace, "metadata", true, 100)
+	if filtered.UpstreamAttempts[0].Output != "" || records[0].Trace.UpstreamAttempts[0].Output == "" {
+		t.Fatal("policy leaked body or mutated original")
+	}
+	filtered = SanitizeTrace(records[0].Trace, "errors", false, 100)
+	if filtered.UpstreamAttempts[0].Output != "" {
+		t.Fatal("success body retained in errors mode")
+	}
+	filtered = SanitizeTrace(records[0].Trace, "full", true, 100)
+	if len(filtered.UpstreamAttempts[0].Output) > 100 {
+		t.Fatal("body limit not applied")
+	}
+}
+
+func TestVerifyHarnessDiagnosticsAfterEmission(t *testing.T) {
+	s, count := verifyHarnessServer(t, func(n int, payload map[string]any) []map[string]any {
+		return []map[string]any{verifyDelta(map[string]any{"content": strings.Repeat("already emitted prose ", 20)}), verifyDelta(map[string]any{"content": "\n```json action\n{\"tool\":\"unknown\",\"parameters\":{}}\n```"})}
+	})
+	_ = verifyHarnessRequestBody(t, s, verifyHarnessRequest)
+	attempts := s.records[0].Trace.UpstreamAttempts
+	if count.Load() != 1 || len(attempts) != 1 || attempts[0].Repair != "skipped_after_emission" || attempts[0].Output == "" {
+		t.Fatalf("missing skipped repair diagnostic: %#v", attempts)
+	}
+}

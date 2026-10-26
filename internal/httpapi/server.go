@@ -3015,6 +3015,13 @@ func (s *Server) withRecorder(next http.Handler) http.Handler {
 		}
 
 		rw := &recordingResponseWriter{ResponseWriter: w, statusCode: 200, limit: s.svc.RuntimeConfig().LogBodyMaxBytes}
+		observe.ConfigureCapture(r.Context(), func(body string) string {
+			cfg := s.svc.RuntimeConfig()
+			if cfg.LogMode == "metadata" {
+				return ""
+			}
+			return SanitizeLogBody(body, min(cfg.LogBodyMaxBytes, 16384))
+		})
 		next.ServeHTTP(rw, r)
 		duration := time.Since(start)
 
@@ -3038,7 +3045,7 @@ func (s *Server) withRecorder(next http.Handler) http.Handler {
 			rw.usage.Input = usage.InputTokens
 			rw.usage.Output = usage.OutputTokens
 		}
-		record := DebugRequestRecord{InputTokens: rw.usage.Input, OutputTokens: rw.usage.Output, Time: time.Now().Format(time.RFC3339), Method: r.Method, Path: r.URL.Path, StatusCode: rw.statusCode, DurationMS: duration.Milliseconds(), Request: reqBody, Response: respBody, Trace: trace.Snapshot(), Diagnosis: diagnosis}
+		record := DebugRequestRecord{InputTokens: rw.usage.Input, OutputTokens: rw.usage.Output, Time: time.Now().Format(time.RFC3339), Method: r.Method, Path: r.URL.Path, StatusCode: rw.statusCode, DurationMS: duration.Milliseconds(), Request: reqBody, Response: respBody, Trace: SanitizeTrace(trace.Snapshot(), cfg.LogMode, diagnosis.Status == "error", cfg.LogBodyMaxBytes), Diagnosis: diagnosis}
 		s.recMu.Lock()
 		s.records = append(s.records, record)
 		s.pruneRecordsLocked()
@@ -3170,10 +3177,17 @@ func redactRecordedValue(value any) any {
 		}
 		return out
 	case string:
+		var nested any
+		if json.Unmarshal([]byte(typed), &nested) == nil {
+			switch nested.(type) {
+			case map[string]any, []any:
+				return string(mustMarshalJSON(redactRecordedValue(nested)))
+			}
+		}
 		if looksLikeImagePayload(typed) {
 			return imageRedaction(typed)
 		}
-		return typed
+		return limitRecorded(typed, 1024*1024)
 	default:
 		return typed
 	}

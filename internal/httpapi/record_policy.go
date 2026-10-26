@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"lingma-ipc-proxy/internal/observe"
 	"regexp"
 	"time"
 	"unicode/utf8"
@@ -47,4 +48,21 @@ func (s *Server) pruneRecordsLocked() {
 		start = i
 	}
 	s.records = append([]debugRequestRecord(nil), s.records[start:]...)
+}
+
+// SanitizeTrace also applies when persisted history is loaded under a new policy.
+func SanitizeTrace(trace observe.Snapshot, mode string, failed bool, limit int) observe.Snapshot {
+	trace.UpstreamAttempts = append([]observe.UpstreamAttempt(nil), trace.UpstreamAttempts...)
+	budget := min(limit, 65536)
+	for i := range trace.UpstreamAttempts {
+		a := &trace.UpstreamAttempts[i]
+		a.Error = SanitizeLogBody(a.Error, min(limit, 2048))
+		if mode == "metadata" || mode == "errors" && !failed {
+			a.Output = ""
+		} else {
+			a.Output = SanitizeLogBody(a.Output, min(budget, 16384))
+			budget -= len(a.Output)
+		}
+	}
+	return trace
 }

@@ -70,7 +70,7 @@ GUI 和控制台共享由 `LINGMA_PROXY_CONFIG` 选择的配置文件；否则�
 ## 当前版本
 
 <!-- VERSION:CURRENT:BEGIN -->
-当前桌面应用版本：`v1.6.18`。
+当前桌面应用版本：`v1.6.19`。
 
 版本号以 [VERSION](./VERSION) 为准。运行 `./scripts/sync-version.sh`，将版本同步到 [desktop/wails.json](./desktop/wails.json)、桌面 UI 和发布文档。
 <!-- VERSION:CURRENT:END -->

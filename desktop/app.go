@@ -1061,6 +1061,7 @@ func (a *App) GetRequestSummaries() []RequestRecord {
 		cloned := record
 		cloned.ReqBody = ""
 		cloned.RespBody = ""
+		cloned.Trace = httpapi.SanitizeTrace(cloned.Trace, "metadata", false, 2048)
 		out[i] = cloned
 	}
 	// reverse so newest first
@@ -1870,6 +1871,10 @@ func sanitizeLogs(logs []AppLog) []AppLog {
 func sanitizeRequests(requests []RequestRecord) []RequestRecord {
 	out := make([]RequestRecord, 0, len(requests))
 	for _, record := range requests {
+		record.Trace = httpapi.SanitizeTrace(record.Trace, "full", true, 65536)
+		for i := range record.Trace.UpstreamAttempts {
+			record.Trace.UpstreamAttempts[i].Output = redactAndLimitPayload(record.Trace.UpstreamAttempts[i].Output)
+		}
 		out = append(out, RequestRecord{
 			Trace: record.Trace, Diagnosis: record.Diagnosis,
 			ID:           record.ID,

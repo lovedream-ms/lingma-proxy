@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased (target: v1.6.18)
+## Unreleased (target: v1.6.19)
+
+## v1.6.19 - 2026-10-27
+
+- Preserve bounded, redacted upstream text and tool calls before normalization, with advertised tool names, tool choice, model/request IDs, per-attempt usage, rejection reasons and repair outcomes.
+- Display upstream tool diagnostics in request details and include them in persisted history and feedback exports. Respect metadata/errors/full logging modes, body limits and history retention; omit reasoning text.
+- Classify malformed tool output as a tool protocol error instead of suggesting a network failure. Keep existing execution validation, retry limits and loop protection unchanged.
+- Add HTTP/SSE regressions for rejected output, bounded repair, repair skipped after emission, redaction and logging policy.
+- 新增上游工具诊断，支持分析被拒绝的模型输出及纠偏结果；默认仅失败请求保留脱敏、限长正文。
 
 ## v1.6.18 - 2026-10-26
 
