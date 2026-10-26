@@ -627,3 +627,32 @@ func TestLoadMachineIDReadsQoderCLIAuthIDFallback(t *testing.T) {
 		t.Fatalf("machine id = %q", got)
 	}
 }
+
+func TestBuildBodyLeavesDefaultEffortToUpstream(t *testing.T) {
+	body, err := New(Config{}).buildBody("id", ChatRequest{Model: "qwen3-thinking", Prompt: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p map[string]any
+	if err := json.Unmarshal([]byte(body), &p); err != nil {
+		t.Fatal(err)
+	}
+	params := p["parameters"].(map[string]any)
+	if _, ok := params["reasoning_effort"]; ok {
+		t.Fatalf("unexpected effort override: %#v", params)
+	}
+	if _, ok := params["enable_thinking"]; ok {
+		t.Fatalf("unexpected thinking override: %#v", params)
+	}
+	if p["model_config"].(map[string]any)["is_reasoning"] != true {
+		t.Fatal("lost legacy thinking model behavior")
+	}
+	for _, effort := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		if _, err := New(Config{}).buildBody("id", ChatRequest{Prompt: "hi", ReasoningEffort: effort}); err != nil {
+			t.Fatalf("%s: %v", effort, err)
+		}
+	}
+	if _, err := New(Config{}).buildBody("id", ChatRequest{Prompt: "hi", ReasoningEffort: "invalid"}); err == nil {
+		t.Fatal("invalid effort accepted")
+	}
+}

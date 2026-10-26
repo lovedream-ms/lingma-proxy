@@ -864,3 +864,11 @@ func TestToolStreamFilterStillWithholdsRealActionsAtEverySplit(t *testing.T) {
 		}
 	}
 }
+
+func TestNoneDoesNotEmitReasoning(t *testing.T) {
+	req := service.ChatRequest{ReasoningEffort: "none"}
+	result := &service.ChatResult{ThoughtText: "unexpected upstream thought"}
+	if shouldEmitAnthropicThinking(req, result) || shouldEmitResponsesReasoning(req, result) || shouldEmitResponsesReasoning(req, nil) {
+		t.Fatal("disabled reasoning emitted")
+	}
+}

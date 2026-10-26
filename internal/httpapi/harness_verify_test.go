@@ -238,3 +238,50 @@ func TestVerifyHarnessDocumentationAcrossProtocols(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the public protocols through service conversion to the signed remote body.
+func TestReasoningEffortAcrossProtocols(t *testing.T) {
+	for _, tc := range []struct{ name, path, body, effort string }{
+		{"chat", "/v1/chat/completions", `{"model":"qfmodel","reasoning_effort":" XHIGH ","messages":[{"role":"user","content":"hi"}]}`, "xhigh"},
+		{"responses", "/v1/responses", `{"model":"qfmodel","reasoning":{"effort":"low"},"input":"hi"}`, "low"},
+		{"anthropic", "/v1/messages", `{"model":"kmodel","thinking":{"type":"adaptive"},"output_config":{"effort":"max"},"messages":[{"role":"user","content":"hi"}]}`, "max"},
+		{"disabled", "/v1/messages", `{"model":"qfmodel","thinking":{"type":"disabled"},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`, "none"},
+		{"none", "/v1/chat/completions", `{"model":"qfmodel","reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]}`, "none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, count := verifyHarnessServer(t, func(_ int, p map[string]any) []map[string]any {
+				params := p["parameters"].(map[string]any)
+				if params["reasoning_effort"] != tc.effort || params["enable_thinking"] != (tc.effort != "none") {
+					t.Errorf("parameters = %#v", params)
+				}
+				if p["model_config"].(map[string]any)["is_reasoning"] != (tc.effort != "none") {
+					t.Errorf("model_config = %#v", p["model_config"])
+				}
+				return []map[string]any{verifyDelta(map[string]any{"content": "ok"})}
+			})
+			rec := httptest.NewRecorder()
+			server.http.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
+			if rec.Code != 200 || count.Load() != 1 {
+				t.Fatalf("status=%d calls=%d body=%s", rec.Code, count.Load(), rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestInvalidEffortRejectedBeforeUpstream(t *testing.T) {
+	server, count := verifyHarnessServer(t, func(_ int, _ map[string]any) []map[string]any { return nil })
+	for _, tc := range []struct{ path, body string }{
+		{"/v1/chat/completions", `{"reasoning_effort":"invalid","messages":[{"role":"user","content":"hi"}]}`},
+		{"/v1/responses", `{"reasoning":{"effort":"invalid"},"input":"hi"}`},
+		{"/v1/messages", `{"output_config":{"effort":"invalid"},"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		rec := httptest.NewRecorder()
+		server.http.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
+		if rec.Code != 400 {
+			t.Fatalf("%s status=%d %s", tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	if count.Load() != 0 {
+		t.Fatalf("upstream called %d times", count.Load())
+	}
+}

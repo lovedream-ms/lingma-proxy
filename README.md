@@ -26,6 +26,10 @@ Windows can read the current user's newer QoderCN Electron login through DPAPI w
 GUI and console share the config file selected by `LINGMA_PROXY_CONFIG`; otherwise existing configuration is reused, with `~/.config/lingma-proxy/config.json` as the default save path. Explicit desktop profiles have separate instance locks and `<config>.state.json` caches. Use port 8096 and a separate config for verification alongside an existing 8095 instance. Protocol contracts and client limitations are in [usage-reporting.md](docs/usage-reporting.md). Run `go test ./...` and `go vet ./...` after building the frontend; Linux additionally needs the GTK/WebKit/AppIndicator development packages and `-tags legacy_appindicator`.
 
 
+## Reasoning effort
+
+Remote requests support OpenAI Chat `reasoning_effort`, Responses `reasoning.effort`, and Anthropic `output_config.effort`. For example, use `"reasoning_effort":"low"` with Chat Completions. The gateway accepts `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`; each model supports only its advertised subset. Inspect `thinking_config` from `/v1/models` for available levels. Omit effort to retain the upstream default, or use `none` (Anthropic: `thinking.type=disabled`) to disable reasoning where supported. Backend permissions, quota and fixed-thinking models still apply.
+
 ## Personal-use controls
 
 - **Diagnostics** checks credentials and the model catalogue without generation. The separate minimal generation button consumes account quota. Request details show request IDs, queue time, first upstream activity, retries and actual model selection.
@@ -75,7 +79,7 @@ Auto-detection prefers QoderCN runtime files first, then falls back to Lingma ru
 ## Current Version
 
 <!-- VERSION:CURRENT:BEGIN -->
-Current desktop app version: `v1.6.17`.
+Current desktop app version: `v1.6.18`.
 
 The canonical source is [VERSION](./VERSION). Run `./scripts/sync-version.sh` to propagate it into [desktop/wails.json](./desktop/wails.json), the desktop UI, and release-facing docs.
 <!-- VERSION:CURRENT:END -->

@@ -92,16 +92,17 @@ type baseURLCacheFile struct {
 }
 
 type Model struct {
-	MaxContextLength    int    `json:"max_context_length,omitempty"`
-	ContextOptions      []int  `json:"context_options,omitempty"`
-	MaxInputTokens      int    `json:"max_input_tokens,omitempty"`
-	Key                 string `json:"key"`
-	DisplayName         string `json:"display_name"`
-	Model               string `json:"model"`
-	Enable              bool   `json:"enable"`
-	ContextWindow       int    `json:"context_window,omitempty"`
-	SupportsVision      bool   `json:"supports_vision,omitempty"`
-	SupportsVisionKnown bool   `json:"-"`
+	ThinkingConfig      map[string]any `json:"thinking_config,omitempty"`
+	MaxContextLength    int            `json:"max_context_length,omitempty"`
+	ContextOptions      []int          `json:"context_options,omitempty"`
+	MaxInputTokens      int            `json:"max_input_tokens,omitempty"`
+	Key                 string         `json:"key"`
+	DisplayName         string         `json:"display_name"`
+	Model               string         `json:"model"`
+	Enable              bool           `json:"enable"`
+	ContextWindow       int            `json:"context_window,omitempty"`
+	SupportsVision      bool           `json:"supports_vision,omitempty"`
+	SupportsVisionKnown bool           `json:"-"`
 }
 
 type ChatRequest struct {
@@ -394,7 +395,7 @@ func (c *Client) listModelsWithCredential(ctx context.Context, cred Credential) 
 	}
 	models := make([]Model, 0, len(parsed))
 	for _, m := range parsed {
-		models = append(models, Model{Key: m.ID, DisplayName: m.Name, Enable: true, ContextWindow: m.ContextWindow, MaxContextLength: m.MaxContextLength, ContextOptions: m.ContextOptions, MaxInputTokens: m.MaxInputTokens, SupportsVision: m.SupportsVision, SupportsVisionKnown: m.SupportsVisionKnown})
+		models = append(models, Model{ThinkingConfig: m.ThinkingConfig, Key: m.ID, DisplayName: m.Name, Enable: true, ContextWindow: m.ContextWindow, MaxContextLength: m.MaxContextLength, ContextOptions: m.ContextOptions, MaxInputTokens: m.MaxInputTokens, SupportsVision: m.SupportsVision, SupportsVisionKnown: m.SupportsVisionKnown})
 	}
 	if c.autoBaseURL {
 		cacheSuccessfulBaseURL(baseURL)
@@ -610,7 +611,7 @@ func (c *Client) buildBody(requestID string, request ChatRequest, versions ...st
 		"source":           0,
 		"version":          "3",
 		"chat_prompt":      "",
-		"parameters":       map[string]float64{"temperature": temperature},
+		"parameters":       map[string]any{"temperature": temperature},
 		"aliyun_user_type": "personal_standard",
 		"agent_id":         "agent_common",
 		"task_id":          "question_refine",
@@ -637,6 +638,14 @@ func (c *Client) buildBody(requestID string, request ChatRequest, versions ...st
 			"name":     "memory_intent_recognition_" + requestID,
 		},
 	}
+	if effort := strings.ToLower(strings.TrimSpace(request.ReasoningEffort)); effort != "" {
+		if err := ValidateReasoningEffort(effort); err != nil {
+			return "", err
+		}
+		parameters := payload["parameters"].(map[string]any)
+		parameters["reasoning_effort"] = effort
+		parameters["enable_thinking"] = effort != "none"
+	}
 	if tools := projectTools(request.Tools); len(tools) > 0 {
 		payload["tools"] = tools
 	}
@@ -647,9 +656,19 @@ func (c *Client) buildBody(requestID string, request ChatRequest, versions ...st
 	return string(body), err
 }
 
+// ValidateReasoningEffort checks the gateway enum; available levels depend on the model.
+func ValidateReasoningEffort(effort string) error {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		return nil
+	default:
+		return fmt.Errorf("reasoning_effort must be one of: none, minimal, low, medium, high, xhigh, max")
+	}
+}
+
 func remoteReasoningEnabled(request ChatRequest) bool {
-	if strings.TrimSpace(request.ReasoningEffort) != "" {
-		return true
+	if effort := strings.ToLower(strings.TrimSpace(request.ReasoningEffort)); effort != "" {
+		return effort != "none"
 	}
 	model := strings.ToLower(strings.TrimSpace(request.Model))
 	return strings.Contains(model, "thinking")

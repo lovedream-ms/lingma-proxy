@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased (target: v1.6.17)
+## Unreleased (target: v1.6.18)
+
+## v1.6.18 - 2026-10-26
+
+- Forward reasoning effort to the Remote API as parameters.reasoning_effort and enable_thinking instead of reducing every nonempty value to a boolean. Preserve upstream defaults when omitted.
+- Support OpenAI Chat reasoning_effort, Responses reasoning.effort, and Anthropic output_config.effort; thinking.type=disabled and effort=none disable reasoning. Reject invalid effort values before upstream calls.
+- Preserve per-model thinking_config in model discovery and /v1/models so clients can inspect available levels instead of assuming every model supports every level.
+- Add protocol-to-remote integration regressions, default/disabled behavior checks, and duplicate-scene metadata coverage.
+- Live gateway checks accepted low/xhigh, emitted no reasoning for none, and rejected an invalid effort. Model-specific availability still depends on the account; further live comparisons encountered upstream quota/backend errors.
+- 新增真实思考强度参数透传，兼容 Chat / Responses / Anthropic；支持关闭思考并公开各模型可选档位。
 
 ## v1.6.17 - 2026-10-22
 

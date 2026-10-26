@@ -63,6 +63,7 @@ type anthropicRequest struct {
 	StopSequences []string       `json:"stop_sequences,omitempty"`
 	Metadata      map[string]any `json:"metadata,omitempty"`
 	Thinking      any            `json:"thinking,omitempty"`
+	OutputConfig  map[string]any `json:"output_config,omitempty"`
 }
 
 type openAIChatRequest struct {
@@ -120,6 +121,7 @@ type rawMessage struct {
 }
 
 type modelResponse struct {
+	ThinkingConfig      map[string]any                `json:"thinking_config,omitempty"`
 	AdapterCapabilities map[string]service.Capability `json:"adapter_capabilities"`
 
 	ContextCapacity  int             `json:"contextWindow"`
@@ -419,6 +421,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	created := time.Now().Unix()
 	for _, model := range models {
 		data = append(data, modelResponse{
+			ThinkingConfig:      model.ThinkingConfig,
 			AdapterCapabilities: s.svc.CapabilityProfile(),
 			ID:                  model.ID,
 			Object:              "model",
@@ -571,6 +574,7 @@ func (s *Server) handleLMStudioModels(w http.ResponseWriter, r *http.Request) {
 			"type":               "llm",
 			"publisher":          "lingma",
 			"max_context_length": modelMaximumContext(model),
+			"thinking_config":    model.ThinkingConfig,
 			"context_options":    model.ContextOptions,
 			"supports_text":      true,
 			"supports_vision":    model.SupportsVision,
@@ -1046,7 +1050,7 @@ func (s *Server) handleAnthropicStream(w http.ResponseWriter, r *http.Request, r
 	doneCh := done
 	var final *service.ChatResult
 	var finalErr error
-	thinkingEnabled := strings.TrimSpace(req.ReasoningEffort) != ""
+	thinkingEnabled := (strings.TrimSpace(req.ReasoningEffort) != "" && !strings.EqualFold(strings.TrimSpace(req.ReasoningEffort), "none"))
 	thinkingOpen := false
 	textOpen := false
 	textIndex := 0
@@ -1657,7 +1661,7 @@ func (s *Server) handleOpenAIResponsesStream(w http.ResponseWriter, r *http.Requ
 	var finalErr error
 	pendingText := make([]string, 0, 16)
 	pendingThought := make([]string, 0, 16)
-	reasoningEnabled := strings.TrimSpace(req.ReasoningEffort) != ""
+	reasoningEnabled := (strings.TrimSpace(req.ReasoningEffort) != "" && !strings.EqualFold(strings.TrimSpace(req.ReasoningEffort), "none"))
 	reasoningEmitted := false
 
 	for eventsCh != nil || doneCh != nil {
@@ -1953,6 +1957,16 @@ func cleanHostedWebSearchQuery(text string) string {
 }
 
 func normalizeAnthropicRequest(req anthropicRequest) (service.ChatRequest, error) {
+	effort := extractAnthropicReasoningEffort(req.Thinking)
+	if effort != "none" {
+		if value := strings.TrimSpace(stringFromAny(req.OutputConfig["effort"])); value != "" {
+			effort = value
+		}
+	}
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if err := remote.ValidateReasoningEffort(effort); err != nil {
+		return service.ChatRequest{}, err
+	}
 	messages := make([]service.ChatMessage, 0, len(req.Messages))
 	for _, message := range req.Messages {
 		role := strings.ToLower(strings.TrimSpace(message.Role))
@@ -1995,11 +2009,15 @@ func normalizeAnthropicRequest(req anthropicRequest) (service.ChatRequest, error
 		TopK:            req.TopK,
 		Stop:            req.StopSequences,
 		MaxTokens:       req.MaxTokens,
-		ReasoningEffort: extractAnthropicReasoningEffort(req.Thinking),
+		ReasoningEffort: effort,
 	}, nil
 }
 
 func normalizeOpenAIRequest(req openAIChatRequest) (service.ChatRequest, error) {
+	req.ReasoningEffort = strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
+	if err := remote.ValidateReasoningEffort(req.ReasoningEffort); err != nil {
+		return service.ChatRequest{}, err
+	}
 	messages := make([]service.ChatMessage, 0, len(req.Messages))
 	systemParts := make([]string, 0, 2)
 	for _, message := range req.Messages {
@@ -2279,6 +2297,9 @@ func extractAnthropicReasoningEffort(thinking any) string {
 	m, ok := thinking.(map[string]any)
 	if !ok || len(m) == 0 {
 		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(stringFromAny(m["type"])), "disabled") {
+		return "none"
 	}
 	if effort := strings.TrimSpace(stringFromAny(m["effort"])); effort != "" {
 		return effort
@@ -2876,11 +2897,11 @@ func writeOpenAIResponseStreamCompleted(emitter *openAIResponseStreamEmitter, re
 }
 
 func shouldEmitAnthropicThinking(req service.ChatRequest, result *service.ChatResult) bool {
-	return strings.TrimSpace(req.ReasoningEffort) != "" && result != nil && strings.TrimSpace(result.ThoughtText) != ""
+	return (strings.TrimSpace(req.ReasoningEffort) != "" && !strings.EqualFold(strings.TrimSpace(req.ReasoningEffort), "none")) && result != nil && strings.TrimSpace(result.ThoughtText) != ""
 }
 
 func shouldEmitResponsesReasoning(req service.ChatRequest, result *service.ChatResult) bool {
-	if strings.TrimSpace(req.ReasoningEffort) == "" {
+	if strings.TrimSpace(req.ReasoningEffort) == "" || strings.EqualFold(strings.TrimSpace(req.ReasoningEffort), "none") {
 		return false
 	}
 	if result == nil {

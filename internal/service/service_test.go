@@ -450,3 +450,9 @@ func TestToolSyntaxStillRejectsInvalidActions(t *testing.T) {
 		}
 	}
 }
+
+func TestNoneDoesNotEnableReasoningPrompt(t *testing.T) {
+	if hint := reasoningSystemHint("none"); hint != "" {
+		t.Fatalf("disabled reasoning hint: %q", hint)
+	}
+}

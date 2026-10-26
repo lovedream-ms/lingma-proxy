@@ -10,6 +10,7 @@ import (
 
 // Model is the common model catalogue format used by IPC and HTTP upstreams.
 type Model struct {
+	ThinkingConfig      map[string]any `json:"thinking_config,omitempty"`
 	ID                  string
 	Name                string
 	Scene               string
@@ -76,6 +77,7 @@ func Parse(raw any) []Model {
 					return
 				}
 				model := Model{ID: id, Name: name, Scene: scene, ContextWindow: ContextWindow(id, name, text(v, "model")), SupportsVision: Vision(id, name, text(v, "model"))}
+				model.ThinkingConfig, _ = v["thinking_config"].(map[string]any)
 				for _, key := range []string{"max_input_tokens", "maxInputTokens"} {
 					if n := positiveInt(v[key]); n > 0 {
 						model.MaxInputTokens = n
@@ -133,6 +135,9 @@ func Parse(raw any) []Model {
 					}
 				}
 				if i, ok := seen[id]; ok {
+					if out[i].ThinkingConfig == nil {
+						out[i].ThinkingConfig = model.ThinkingConfig
+					}
 					if !out[i].ContextWindowKnown && model.ContextWindowKnown {
 						out[i].MaxContextLength = model.MaxContextLength
 						out[i].ContextWindow = model.ContextWindow

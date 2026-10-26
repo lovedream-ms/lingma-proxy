@@ -81,3 +81,17 @@ func TestVerifySnakeCaseContextOptionsAndVision(t *testing.T) {
 		t.Fatalf("metadata lost: %+v", m)
 	}
 }
+
+func TestThinkingConfigSurvivesDuplicateScenes(t *testing.T) {
+	models, err := ParseJSON([]byte(`{"app":[{"key":"route","display_name":"Model"}],"chat":[{"key":"route","display_name":"Model","thinking_config":{"disabled":{},"enabled":{"efforts":{"low":{},"max":{"is_default":true}}}}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].ThinkingConfig["disabled"] == nil {
+		t.Fatalf("thinking metadata lost: %+v", models)
+	}
+	enabled := models[0].ThinkingConfig["enabled"].(map[string]any)
+	if len(enabled["efforts"].(map[string]any)) != 2 {
+		t.Fatalf("efforts lost: %#v", enabled)
+	}
+}

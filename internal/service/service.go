@@ -168,16 +168,17 @@ type StreamResult struct {
 }
 
 type Model struct {
-	MaxContextLength    int    `json:"max_context_length,omitempty"`
-	ContextOptions      []int  `json:"context_options,omitempty"`
-	MaxInputTokens      int    `json:"max_input_tokens,omitempty"`
-	ID                  string `json:"id"`
-	Name                string `json:"name"`
-	Scene               string `json:"scene,omitempty"`
-	InternalID          string `json:"-"`
-	ContextWindow       int    `json:"context_window,omitempty"`
-	SupportsVision      bool   `json:"supports_vision,omitempty"`
-	SupportsVisionKnown bool   `json:"-"`
+	ThinkingConfig      map[string]any `json:"thinking_config,omitempty"`
+	MaxContextLength    int            `json:"max_context_length,omitempty"`
+	ContextOptions      []int          `json:"context_options,omitempty"`
+	MaxInputTokens      int            `json:"max_input_tokens,omitempty"`
+	ID                  string         `json:"id"`
+	Name                string         `json:"name"`
+	Scene               string         `json:"scene,omitempty"`
+	InternalID          string         `json:"-"`
+	ContextWindow       int            `json:"context_window,omitempty"`
+	SupportsVision      bool           `json:"supports_vision,omitempty"`
+	SupportsVisionKnown bool           `json:"-"`
 }
 
 type State struct {
@@ -357,6 +358,7 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 			}
 			// Copy context window and vision support info from remote model
 			out = append(out, Model{
+				ThinkingConfig:      model.ThinkingConfig,
 				ID:                  id,
 				Name:                name,
 				ContextWindow:       model.ContextWindow,
@@ -1841,9 +1843,9 @@ func filteredMessages(messages []ChatMessage) []ChatMessage {
 
 func reasoningSystemHint(effort string) string {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "":
+	case "", "none":
 		return ""
-	case "low":
+	case "minimal", "low":
 		return "Reasoning mode is enabled. Think briefly but deliberately before answering. Do not reveal private chain-of-thought; only provide the final answer."
 	case "high":
 		return "Reasoning mode is enabled. Take extra time to reason carefully before answering. Do not reveal private chain-of-thought; only provide the final answer and any concise user-facing rationale."
@@ -1910,7 +1912,7 @@ func extractModels(raw any) []Model {
 		if names[id] > 1 {
 			id = m.ID
 		}
-		models = append(models, Model{ID: id, Name: m.Name, Scene: m.Scene, InternalID: m.ID, ContextWindow: m.ContextWindow, MaxContextLength: m.MaxContextLength, ContextOptions: m.ContextOptions, MaxInputTokens: m.MaxInputTokens, SupportsVision: m.SupportsVision, SupportsVisionKnown: m.SupportsVisionKnown})
+		models = append(models, Model{ThinkingConfig: m.ThinkingConfig, ID: id, Name: m.Name, Scene: m.Scene, InternalID: m.ID, ContextWindow: m.ContextWindow, MaxContextLength: m.MaxContextLength, ContextOptions: m.ContextOptions, MaxInputTokens: m.MaxInputTokens, SupportsVision: m.SupportsVision, SupportsVisionKnown: m.SupportsVisionKnown})
 	}
 	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
 	return models
