@@ -2488,6 +2488,9 @@ func writeOpenAIChatCompletion(w http.ResponseWriter, result *service.ChatResult
 		"role":    "assistant",
 		"content": result.Text,
 	}
+	if result.ThoughtText != "" {
+		message["reasoning_content"] = result.ThoughtText
+	}
 	finishReason := "stop"
 	if len(result.ToolCalls) > 0 {
 		toolCalls := make([]map[string]any, 0, len(result.ToolCalls))

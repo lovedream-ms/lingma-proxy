@@ -23,6 +23,9 @@ func verifyHarnessServer(t *testing.T, reply func(int, map[string]any) []map[str
 			t.Error(err)
 			return
 		}
+		if config, ok := payload["model_config"].(map[string]any); !ok || config["source"] != "system" {
+			t.Errorf("built-in model lost system routing source: %#v", payload["model_config"])
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, frame := range reply(int(count.Add(1)), payload) {
 			inner, _ := json.Marshal(frame)
@@ -283,5 +286,18 @@ func TestInvalidEffortRejectedBeforeUpstream(t *testing.T) {
 	}
 	if count.Load() != 0 {
 		t.Fatalf("upstream called %d times", count.Load())
+	}
+}
+
+func TestNonStreamingChatPreservesUpstreamReasoning(t *testing.T) {
+	server, _ := verifyHarnessServer(t, func(_ int, _ map[string]any) []map[string]any {
+		return []map[string]any{verifyDelta(map[string]any{"reasoning_content": "upstream reasoning"}), verifyDelta(map[string]any{"content": "answer"})}
+	})
+	for _, stream := range []bool{false, true} {
+		body := fmt.Sprintf(`{"model":"kmodel","reasoning_effort":"high","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)
+		got := verifyHarnessRequestBody(t, server, body)
+		if !strings.Contains(got, `"reasoning_content":"upstream reasoning"`) {
+			t.Fatalf("stream=%v lost upstream reasoning: %s", stream, got)
+		}
 	}
 }

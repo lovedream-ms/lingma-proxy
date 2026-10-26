@@ -624,8 +624,9 @@ func (c *Client) buildBody(requestID string, request ChatRequest, versions ...st
 			"is_reasoning": remoteReasoningEnabled(request),
 			"api_key":      "",
 			"url":          "",
-			"source":       "",
-			"enable":       false,
+			// Built-in routing keys must use the catalogue's system source.
+			"source": "system",
+			"enable": false,
 		},
 		"messages": projectMessages(request),
 		"business": map[string]any{
