@@ -672,7 +672,7 @@ func (s *Service) generateRemoteWithModel(
 		if canRepair {
 			repair = "attempted"
 		}
-		recordRemoteDiagnostic(ctx, model, "initial", repair, rawOutput, remoteResult, normalizeErr)
+		recordRemoteDiagnostic(ctx, model, "initial", repair, rawOutput, remoteResult, normalizeErr, remoteDiagnosticRequest(req, prompt, model))
 		if canRepair {
 			repairPrompt, promptErr := buildLingmaPrompt(req, SessionModeFresh, true)
 			if promptErr != nil {
@@ -692,7 +692,7 @@ func (s *Service) generateRemoteWithModel(
 				// Repair uses action blocks without competing native definitions.
 			}, nil)
 			if retryErr != nil {
-				recordRemoteDiagnostic(ctx, model, "repair", "failed", "", nil, retryErr)
+				recordRemoteDiagnostic(ctx, model, "repair", "failed", "", nil, retryErr, repairPrompt)
 				return nil, emitted, retryErr
 			}
 			retryOutput := remoteDiagnosticOutput(req, retryResult)
@@ -700,7 +700,7 @@ func (s *Service) generateRemoteWithModel(
 			if repairErr == nil && len(retryResult.ToolCalls) == 0 {
 				repairErr = errors.New("tool repair failed: no valid tool call after one retry")
 			}
-			recordRemoteDiagnostic(ctx, model, "repair", "completed", retryOutput, retryResult, repairErr)
+			recordRemoteDiagnostic(ctx, model, "repair", "completed", retryOutput, retryResult, repairErr, repairPrompt)
 			if repairErr != nil {
 				return nil, emitted, repairErr
 			}
@@ -710,6 +710,9 @@ func (s *Service) generateRemoteWithModel(
 		}
 	}
 
+	if len(req.Tools) == 0 {
+		recordRemoteDiagnostic(ctx, model, "initial", "not_needed", remoteDiagnosticOutput(req, remoteResult), remoteResult, nil, remoteDiagnosticRequest(req, prompt, model))
+	}
 	result := &ChatResult{
 		Text:                  remoteResult.Text,
 		ThoughtText:           remoteResult.ThoughtText,
@@ -2087,8 +2090,11 @@ func remoteDiagnosticOutput(req ChatRequest, result *remote.ChatResult) string {
 	return string(raw)
 }
 
-func recordRemoteDiagnostic(ctx context.Context, model, phase, repair, output string, result *remote.ChatResult, err error) {
+func recordRemoteDiagnostic(ctx context.Context, model, phase, repair, output string, result *remote.ChatResult, err error, request ...string) {
 	a := observe.UpstreamAttempt{Phase: phase, Model: model, Repair: repair, Output: output, Outcome: "accepted"}
+	if len(request) > 0 {
+		a.Request = request[0]
+	}
 	if err != nil {
 		a.Outcome = "rejected"
 		a.Error = err.Error()
@@ -2100,4 +2106,9 @@ func recordRemoteDiagnostic(ctx context.Context, model, phase, repair, output st
 		a.UsageEstimated = result.InputTokensEstimated || result.OutputTokensEstimated
 	}
 	observe.RecordUpstream(ctx, a)
+}
+
+func remoteDiagnosticRequest(req ChatRequest, prompt, model string) string {
+	raw, _ := json.Marshal(map[string]any{"model": model, "messages": remoteMessagesForChat(req, prompt, false), "tools": req.Tools, "tool_choice": req.ToolChoice, "reasoning_effort": req.ReasoningEffort})
+	return string(raw)
 }

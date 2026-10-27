@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased (target: v1.6.19)
+## Unreleased (target: v1.6.20)
+
+## v1.6.20 - 2026-10-27
+
+- Default local history to complete original request/response bodies for successes and failures. Migrate legacy errors/full modes to raw; retain explicitly selected metadata-only mode.
+- Remove per-body and upstream-attempt truncation in raw mode; capture upstream request context, repair input and outputs. Keep HTTP authentication headers and credential files outside logging.
+- Keep retention and total history budgets, evicting older records while preserving the newest record even if it alone exceeds the budget.
+- Offer original and sanitized feedback exports. Original export preserves captured bodies; sanitized export retains redaction and size limits without modifying local history.
+- Add large Unicode body persistence/reload, legacy-config migration, newest-record retention and export-isolation regressions.
+- 本地默认完整原始记录，取消正文脱敏和单条限长；支持原始／脱敏导出，保留历史容量控制。
 
 ## v1.6.19 - 2026-10-27
 

@@ -328,10 +328,13 @@ onUnmounted(() => {
           </div>
           <div class="detail-section" v-if="selectedDetail?.trace?.upstreamAttempts?.length">
             <h3>上游工具诊断</h3>
-            <p>包含校验前的上游输出与纠偏结果；正文按日志模式保留、脱敏并限长，不包含思考正文。</p>
+            <p>包含校验前的上游输出与纠偏结果；本地默认完整保留正文与工具参数，不包含单独的思考正文。</p>
             <div v-for="(attempt, i) in selectedDetail.trace.upstreamAttempts" :key="i">
               <p>{{ i + 1 }} · {{ attempt.phase }} · {{ attempt.model }} · {{ attempt.outcome }} · {{ attempt.repair }}</p>
               <p>{{ attempt.error }} · 输入 {{ attempt.inputTokens }} / 输出 {{ attempt.outputTokens }} token<span v-if="attempt.usageEstimated">（估算）</span> · 原始输出 {{ attempt.outputBytes }} bytes</p>
+              <h4>上游请求／纠偏输入</h4>
+              <JsonViewer :body="attempt.request" empty-text="输入未保留" />
+              <h4>上游输出</h4>
               <JsonViewer :body="attempt.output" empty-text="正文未保留（日志策略）" />
             </div>
           </div>

@@ -2952,6 +2952,7 @@ type recordingResponseWriter struct {
 	http.ResponseWriter
 	statusCode int
 	limit      int
+	unlimited  bool
 	usage      observe.UsageCapture
 	body       []byte
 	wrote      bool
@@ -2972,8 +2973,12 @@ func (rw *recordingResponseWriter) Write(b []byte) (int, error) {
 	if limit <= 0 {
 		limit = 65536
 	}
-	remaining := max(0, limit-len(rw.body))
-	rw.body = append(rw.body, b[:min(len(b), remaining)]...)
+	if rw.unlimited {
+		rw.body = append(rw.body, b...)
+	} else {
+		remaining := max(0, limit-len(rw.body))
+		rw.body = append(rw.body, b[:min(len(b), remaining)]...)
+	}
 	return rw.ResponseWriter.Write(b)
 }
 
@@ -3011,21 +3016,23 @@ func (s *Server) withRecorder(next http.Handler) http.Handler {
 			_ = json.Unmarshal(body, &model)
 			observe.Requested(r.Context(), model.Model)
 			r.Body = io.NopCloser(bytes.NewReader(body))
-			reqBody = limitRecorded(sanitizeRecordedBody(body), s.svc.RuntimeConfig().LogBodyMaxBytes)
+			cfg := s.svc.RuntimeConfig()
+			reqBody = RecordLogBody(string(body), cfg.LogMode, cfg.LogBodyMaxBytes)
 		}
 
-		rw := &recordingResponseWriter{ResponseWriter: w, statusCode: 200, limit: s.svc.RuntimeConfig().LogBodyMaxBytes}
+		rw := &recordingResponseWriter{ResponseWriter: w, statusCode: 200, limit: s.svc.RuntimeConfig().LogBodyMaxBytes, unlimited: s.svc.RuntimeConfig().LogMode == "raw"}
 		observe.ConfigureCapture(r.Context(), func(body string) string {
 			cfg := s.svc.RuntimeConfig()
 			if cfg.LogMode == "metadata" {
 				return ""
 			}
-			return SanitizeLogBody(body, min(cfg.LogBodyMaxBytes, 16384))
+			return RecordLogBody(body, cfg.LogMode, cfg.LogBodyMaxBytes)
 		})
 		next.ServeHTTP(rw, r)
 		duration := time.Since(start)
 
-		respBody := limitRecorded(sanitizeRecordedBody(rw.body), s.svc.RuntimeConfig().LogBodyMaxBytes)
+		cfg := s.svc.RuntimeConfig()
+		respBody := RecordLogBody(string(rw.body), cfg.LogMode, cfg.LogBodyMaxBytes)
 
 		observe.Emit(r.Context(), "completed", "", 0)
 		diagnosis := service.Diagnostic{Code: "ok", Status: "ok", Message: "请求完成"}
@@ -3036,7 +3043,6 @@ func (s *Server) withRecorder(next http.Handler) http.Handler {
 		if failure := trace.Snapshot(); failure.ErrorCode != "" {
 			diagnosis = service.Diagnostic{Code: failure.ErrorCode, Status: "error", Message: failure.ErrorMessage, Action: failure.Action}
 		}
-		cfg := s.svc.RuntimeConfig()
 		if cfg.LogMode == "metadata" || cfg.LogMode == "errors" && diagnosis.Status != "error" {
 			reqBody = ""
 			respBody = ""

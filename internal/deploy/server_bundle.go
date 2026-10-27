@@ -80,7 +80,7 @@ func WriteServerBundle(options ServerBundleOptions) (ServerBundleResult, error) 
 	accessKey := hex.EncodeToString(keyBytes)
 	fileCfg := map[string]any{
 		"api_key":  accessKey,
-		"log_mode": "errors",
+		"log_mode": "raw",
 
 		"host":                    options.Host,
 		"port":                    options.Port,

@@ -19,7 +19,7 @@ func (a *App) pruneHistoryLocked() {
 		if ok && at.Before(cutoff) {
 			continue
 		}
-		record.Message = httpapi.SanitizeLogBody(record.Message, cfg.LogBodyMaxBytes)
+		record.Message = httpapi.RecordLogBody(record.Message, cfg.LogMode, cfg.LogBodyMaxBytes)
 		raw, _ := json.Marshal(record)
 		if bytes+len(raw) > cfg.LogMaxBytes/2 {
 			break
@@ -44,13 +44,13 @@ func (a *App) pruneHistoryLocked() {
 			record.ReqBody = ""
 			record.RespBody = ""
 		} else {
-			record.ReqBody = httpapi.SanitizeLogBody(record.ReqBody, cfg.LogBodyMaxBytes)
-			record.RespBody = httpapi.SanitizeLogBody(record.RespBody, cfg.LogBodyMaxBytes)
+			record.ReqBody = httpapi.RecordLogBody(record.ReqBody, cfg.LogMode, cfg.LogBodyMaxBytes)
+			record.RespBody = httpapi.RecordLogBody(record.RespBody, cfg.LogMode, cfg.LogBodyMaxBytes)
 		}
 		record.HasReqBody = record.ReqBody != ""
 		record.HasRespBody = record.RespBody != ""
 		raw, _ := json.Marshal(record)
-		if bytes+len(raw) > cfg.LogMaxBytes {
+		if bytes+len(raw) > cfg.LogMaxBytes && len(requests) > 0 {
 			break
 		}
 		bytes += len(raw)

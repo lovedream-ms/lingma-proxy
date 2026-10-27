@@ -95,6 +95,7 @@ export namespace main {
 	    }
 	}
 	export class FeedbackExportOptions {
+ raw: boolean;
 	    rangePreset: string;
 	    startAt?: string;
 	    endAt?: string;
@@ -112,7 +113,8 @@ export namespace main {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.rangePreset = source["rangePreset"];
+	        this.raw = source["raw"];
+        this.rangePreset = source["rangePreset"];
 	        this.startAt = source["startAt"];
 	        this.endAt = source["endAt"];
 	        this.includeAppLogs = source["includeAppLogs"];

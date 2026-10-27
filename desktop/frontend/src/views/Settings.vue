@@ -182,8 +182,8 @@ async function openBundleFolder() {
   <div class="field"><label>代理访问密钥</label><input v-model="config.APIKey" type="password" autocomplete="new-password" /><button class="secondary-button" type="button" @click="config.APIKey=randomKey()">生成随机密钥</button></div>
   <div class="field"><label>管理密钥（可选）</label><input v-model="config.AdminKey" type="password" autocomplete="new-password" /><button class="secondary-button" type="button" @click="config.AdminKey=randomKey()">生成管理密钥</button></div>
   <div class="field"><label>浏览器允许来源（每行一个完整 Origin）</label><textarea :value="(config.AllowedOrigins || []).join('\n')" @input="config.AllowedOrigins=$event.target.value.split(/\n/).map(v=>v.trim()).filter(Boolean)" placeholder="http://localhost:3000" /></div>
-  <div class="field"><label>正文记录</label><select v-model="config.LogMode"><option value="metadata">仅元数据</option><option value="errors">仅失败正文（默认）</option><option value="full">完整正文（受容量限制）</option></select><small>统计始终保留；修改并保存后也会清理已有正文。</small></div>
-  <div class="field"><label>单条正文上限（字节）</label><input v-model.number="config.LogBodyMaxBytes" type="number" min="1024" max="1048576" /></div>
+  <div class="field"><label>正文记录</label><select v-model="config.LogMode"><option value="metadata">仅元数据</option><option value="raw">完整原始正文（默认，不截断）</option></select><small>统计始终保留；修改并保存后也会清理已有正文。</small></div>
+  <p>原始正文不脱敏、不设单条长度上限；按总容量淘汰旧记录，最新一条即使超出预算也保留。HTTP 鉴权头和登录凭据文件不进入日志。</p>
   <div class="field"><label>历史记录总上限（字节）</label><input v-model.number="config.LogMaxBytes" type="number" min="1048576" max="134217728" /></div>
   <div class="field"><label>记录保留天数</label><input v-model.number="config.LogRetentionDays" type="number" min="1" max="365" /></div>
   <div class="field"><label>请求体上限（字节，包含图片）</label><input v-model.number="config.MaxRequestBytes" type="number" min="1024" max="134217728" /></div>

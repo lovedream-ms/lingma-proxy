@@ -54,3 +54,18 @@ func TestVerifyConfiguredRetryCountReachesRemoteClient(t *testing.T) {
 		})
 	}
 }
+
+func TestRawLoggingDefaultsAndMigration(t *testing.T) {
+	for _, mode := range []string{"", "errors", "full", "raw"} {
+		cfg := NormalizeRuntimeSettings(Config{LogMode: mode})
+		if cfg.LogMode != "raw" {
+			t.Fatalf("mode %q did not migrate", mode)
+		}
+		if err := cfg.ValidateRuntimeSettings(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if NormalizeRuntimeSettings(Config{LogMode: "metadata"}).LogMode != "metadata" {
+		t.Fatal("explicit metadata mode changed")
+	}
+}

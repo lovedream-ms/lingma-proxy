@@ -180,6 +180,7 @@ type DetectionInfo struct {
 }
 
 type FeedbackExportOptions struct {
+	Raw                  bool   `json:"raw"`
 	RangePreset          string `json:"rangePreset"`
 	StartAt              string `json:"startAt,omitempty"`
 	EndAt                string `json:"endAt,omitempty"`
@@ -850,8 +851,11 @@ func (a *App) ExportFeedbackBundle(options FeedbackExportOptions) (FeedbackExpor
 
 	filteredLogs := filterLogsByRange(logs, startAt, endAt)
 	filteredRequests := filterRequestsByRange(requests, startAt, endAt)
-	sanitizedLogs := sanitizeLogs(filteredLogs)
-	sanitizedRequests := sanitizeRequests(filteredRequests)
+	sanitizedLogs, sanitizedRequests := filteredLogs, filteredRequests
+	if !options.Raw {
+		sanitizedLogs = sanitizeLogs(filteredLogs)
+		sanitizedRequests = sanitizeRequests(filteredRequests)
+	}
 	manifest := buildFeedbackManifest(options, startAt, endAt, sanitizedLogs, sanitizedRequests)
 
 	entries := make([]feedbackZipEntry, 0, 7)
@@ -1874,6 +1878,7 @@ func sanitizeRequests(requests []RequestRecord) []RequestRecord {
 		record.Trace = httpapi.SanitizeTrace(record.Trace, "full", true, 65536)
 		for i := range record.Trace.UpstreamAttempts {
 			record.Trace.UpstreamAttempts[i].Output = redactAndLimitPayload(record.Trace.UpstreamAttempts[i].Output)
+			record.Trace.UpstreamAttempts[i].Request = redactAndLimitPayload(record.Trace.UpstreamAttempts[i].Request)
 		}
 		out = append(out, RequestRecord{
 			Trace: record.Trace, Diagnosis: record.Diagnosis,
@@ -1909,8 +1914,11 @@ func buildFeedbackManifest(options FeedbackExportOptions, startAt, endAt time.Ti
 		"rangePreset":      rangeLabel,
 		"appLogCount":      len(logs),
 		"requestCount":     len(requests),
-		"redacted":         true,
+		"redacted":         !options.Raw,
 		"requestBodyLimit": feedbackPayloadCharLimit,
+	}
+	if options.Raw {
+		manifest["requestBodyLimit"] = 0
 	}
 	if !startAt.IsZero() {
 		manifest["startAt"] = startAt.Format(time.RFC3339)
@@ -1995,7 +2003,7 @@ func buildFeedbackShareText(options FeedbackExportOptions, cfg service.Config, s
 		filename,
 		"",
 		"说明：",
-		"反馈包默认已脱敏，不包含明文登录态缓存与完整无限长请求体。可将该压缩包提交到 GitHub Issue，或直接发送给维护者。",
+		fmt.Sprintf("导出方式：%s；不包含登录凭据文件。", map[bool]string{true: "原始日志（完整正文）", false: "脱敏日志"}[options.Raw]),
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }

@@ -20,6 +20,7 @@ type UpstreamAttempt struct {
 	Outcome        string `json:"outcome"`
 	Error          string `json:"error,omitempty"`
 	Repair         string `json:"repair,omitempty"`
+	Request        string `json:"request,omitempty"`
 	Output         string `json:"output,omitempty"`
 	OutputBytes    int    `json:"outputBytes"`
 	InputTokens    int    `json:"inputTokens"`
@@ -143,16 +144,16 @@ func RecordUpstream(ctx context.Context, attempt UpstreamAttempt) {
 	if t, ok := ctx.Value(contextKey{}).(*Trace); ok {
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		if len(t.data.UpstreamAttempts) >= 8 {
-			return
-		}
+
 		attempt.ElapsedMS = time.Since(t.start).Milliseconds()
 		attempt.OutputBytes = len(attempt.Output)
 		if t.sanitize != nil {
 			attempt.Output = t.sanitize(attempt.Output)
+			attempt.Request = t.sanitize(attempt.Request)
 			attempt.Error = t.sanitize(attempt.Error)
 		} else {
 			attempt.Output = ""
+			attempt.Request = ""
 			attempt.Error = ""
 		}
 		t.data.UpstreamAttempts = append(t.data.UpstreamAttempts, attempt)

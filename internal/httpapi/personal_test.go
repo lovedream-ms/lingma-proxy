@@ -97,14 +97,14 @@ func TestPersonalAccessBoundaries(t *testing.T) {
 	}
 }
 
-func TestPersonalMetadataUsageAndCaptureBound(t *testing.T) {
+func TestPersonalRawUsageAndUnboundedCapture(t *testing.T) {
 	s, _ := verifyHarnessServer(t, func(int, map[string]any) []map[string]any {
 		return []map[string]any{verifyDelta(map[string]any{"content": strings.Repeat("private", 20000)}), {"choices": []any{}, "usage": map[string]any{"prompt_tokens": 12, "completion_tokens": 3}}}
 	})
 	verifyHarnessRequestBody(t, s, `{"model":"kmodel","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"private"}]}`)
 	r := s.debugRecords(1)[0]
-	if r.InputTokens != 12 || r.OutputTokens != 3 || r.Request != "" || r.Response != "" {
-		t.Fatalf("privacy or usage broken: %+v", r)
+	if r.InputTokens != 12 || r.OutputTokens != 3 || !strings.Contains(r.Request, "private") || len(r.Response) < 140000 || !strings.Contains(r.Trace.UpstreamAttempts[0].Output, strings.Repeat("private", 20000)) {
+		t.Fatalf("raw body or usage broken: %+v", r)
 	}
 	writer := &recordingResponseWriter{ResponseWriter: httptest.NewRecorder(), limit: 1024}
 	writer.Write(bytes.Repeat([]byte("x"), 200000))

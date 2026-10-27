@@ -62,8 +62,8 @@ func NormalizeRuntimeSettings(cfg Config) Config {
 	if key, ok := os.LookupEnv("LINGMA_PROXY_ADMIN_KEY"); ok {
 		cfg.AdminKey = key
 	}
-	if cfg.LogMode == "" {
-		cfg.LogMode = "errors"
+	if cfg.LogMode == "" || cfg.LogMode == "errors" || cfg.LogMode == "full" {
+		cfg.LogMode = "raw"
 	}
 	if cfg.LogBodyMaxBytes == 0 {
 		cfg.LogBodyMaxBytes = 65536
@@ -112,8 +112,8 @@ func (cfg Config) ValidateRuntimeSettings() error {
 		}
 	}
 
-	if cfg.LogMode != "metadata" && cfg.LogMode != "errors" && cfg.LogMode != "full" {
-		return fmt.Errorf("日志模式必须为 metadata / errors / full")
+	if cfg.LogMode != "metadata" && cfg.LogMode != "raw" {
+		return fmt.Errorf("日志模式必须为 raw / metadata")
 	}
 	if cfg.LogBodyMaxBytes < 1024 || cfg.LogBodyMaxBytes > 1024*1024 {
 		return fmt.Errorf("单条正文上限必须在 1 KiB–1 MiB 之间")

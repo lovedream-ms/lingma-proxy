@@ -25,7 +25,7 @@ GUI 和控制台共享由 `LINGMA_PROXY_CONFIG` 选择的配置文件；否则�
 
 - **诊断**检查凭据和模型目录，无需生成。单独的少量生成按钮消耗账户配额。请求详情显示请求 ID、队列时间、首次上游活动、重试和实际模型选择。
 - **访问**默认为回环。非回环监听器需要 `api_key`（或 `LINGMA_PROXY_API_KEY`）。通过 `Authorization: Bearer <key>` 或 `x-api-key` 发送它。当配置时，调试端点需要 `admin_key`；否则它们仅限于经过身份验证的回环访问。`allowed_origins` 接受明确的浏览器来源，从不使用 `*`。导出的服务器包在 `ACCESS_KEY.txt` 中包含新的客户端密钥。
-- **日志**默认为 `log_mode: "errors"`；在设置中选择 `metadata`、`errors` 或 `full`。默认值为每个记录体 64 KiB、16 MiB 历史和七天保留期。历史过期不会重置累积使用情况；每日/模型趋势仅覆盖保留的推理记录。大型请求体默认限制为 32 MiB。
+- **日志**默认为 `log_mode: "raw"`，完整保存成功与失败的原始正文，不脱敏、不设单条长度上限；旧 `errors` / `full` 自动迁移为 `raw`，仍可手动选择 `metadata`。默认 16 MiB 历史预算和七天保留期，超出时淘汰旧记录（最新一条即使超预算也保留）；反馈包可选原始或脱敏导出。鉴权头与登录凭据文件不记录。历史过期不会重置累积使用情况；每日/模型趋势仅覆盖保留的推理记录。大型请求体默认限制为 32 MiB。
 - **客户端设置**预览并合并 Claude Code、Codex CLI 和 Continue 配置，仅在点击应用后生效。原始备份与客户端配置一起备份；拒绝后续更改后的陈旧预览和还原。Codex 添加 `lingma_proxy` 配置文件：运行 `codex --profile lingma_proxy`。现有默认值保持不变。TOML/YAML 注释在备份中保留，不在重新生成的配置中。
 - **功能**描述实际的适配器路径。当前工具请求使用 prompt/action 适配；图片需要有效的 IPC；不强制执行严格的 JSON Schema。功能标签不是每模型生成测试结果。不虚构未知的账户余额和费用。
 - 可选的 `model_aliases` 映射稳定客户端名称到上游 ID，例如 `{"coding":"kmodel"}`。在设置中配置它们。
@@ -70,7 +70,7 @@ GUI 和控制台共享由 `LINGMA_PROXY_CONFIG` 选择的配置文件；否则�
 ## 当前版本
 
 <!-- VERSION:CURRENT:BEGIN -->
-当前桌面应用版本：`v1.6.19`。
+当前桌面应用版本：`v1.6.20`。
 
 版本号以 [VERSION](./VERSION) 为准。运行 `./scripts/sync-version.sh`，将版本同步到 [desktop/wails.json](./desktop/wails.json)、桌面 UI 和发布文档。
 <!-- VERSION:CURRENT:END -->

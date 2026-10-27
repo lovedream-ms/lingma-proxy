@@ -46,6 +46,7 @@ const feedbackForm = reactive({
   endAt: '',
   includeAppLogs: true,
   includeRequests: true,
+  raw: true,
   includeConfigSummary: true,
   includeEnvironment: true,
   includeDetectionInfo: true,
@@ -459,7 +460,7 @@ onUnmounted(() => {
         <div class="modal-header">
           <div>
             <h2>反馈问题</h2>
-            <p>导出脱敏后的反馈日志包，便于通过 GitHub Issue 或其他沟通渠道反馈问题。</p>
+            <p>导出原始日志用于本地分析，或选择脱敏日志用于对外反馈。</p>
           </div>
           <button class="icon-button" type="button" title="关闭" :disabled="feedbackBusy" @click="closeFeedbackDialog">
             <i class="bi bi-x-lg" aria-hidden="true"></i>
@@ -495,6 +496,10 @@ onUnmounted(() => {
           </div>
 
           <div class="field">
+            <label>导出方式</label>
+            <select v-model="feedbackForm.raw"><option :value="true">原始日志（完整正文）</option><option :value="false">脱敏日志（对外反馈）</option></select>
+          </div>
+          <div class="field">
             <label>包含内容</label>
             <div class="checkbox-grid">
               <label class="checkbox-item">
@@ -522,7 +527,7 @@ onUnmounted(() => {
 
           <div class="hint-box">
             <strong>隐私说明</strong>
-            <span>默认脱敏 token、cookie、机器标识、图片 base64 和大请求体敏感字段；不打包明文登录态缓存，也不默认导出无限长完整请求体。</span>
+            <span>原始导出保留已记录的正文和参数；脱敏导出处理敏感字段并限制正文长度。两种方式均不打包登录凭据文件。</span>
           </div>
 
           <div class="field">

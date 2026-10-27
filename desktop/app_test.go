@@ -2,6 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"lingma-ipc-proxy/internal/observe"
+	"lingma-ipc-proxy/internal/service"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -146,5 +150,47 @@ func TestVerifyModelCachePreservesCapabilityChanges(t *testing.T) {
 	previous[0].SupportsVision = &no
 	if sameModelList(previous, models) {
 		t.Fatal("vision change ignored")
+	}
+}
+
+func TestRawHistoryPersistenceAndExportSelection(t *testing.T) {
+	t.Setenv("LINGMA_PROXY_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	body := `{"password":"keep-local-secret","image":"data:image/png;base64,AAAA","text":"` + strings.Repeat("中", 500000) + `"}`
+	cfg := service.NormalizeRuntimeSettings(service.Config{LogMode: "errors", LogMaxBytes: 1048576})
+	if cfg.LogMode != "raw" {
+		t.Fatal("legacy logging not migrated")
+	}
+	record := RequestRecord{ID: "new", CreatedAt: time.Now().Format(time.RFC3339), StatusCode: 200, ReqBody: body, RespBody: body, Trace: observe.Snapshot{UpstreamAttempts: []observe.UpstreamAttempt{{Output: body, Request: body}}}}
+	a := &App{cfg: cfg, requests: []RequestRecord{{ID: "old", CreatedAt: time.Now().Format(time.RFC3339)}, record}}
+	a.flushAppStateLocked()
+	file, _ := appStatePath()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state appStateFile
+	if err = json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Requests) != 1 || state.Requests[0].ReqBody != body || state.Requests[0].Trace.UpstreamAttempts[0].Request != body {
+		t.Fatal("newest large record truncated or lost")
+	}
+	restored := &App{cfg: cfg}
+	if err = restored.loadAppState(); err != nil {
+		t.Fatal(err)
+	}
+	if restored.requests[0].RespBody != body {
+		t.Fatal("body changed after restart")
+	}
+	exported := sanitizeRequests(restored.requests)
+	if strings.Contains(exported[0].ReqBody, "keep-local-secret") || strings.Contains(exported[0].Trace.UpstreamAttempts[0].Request, "keep-local-secret") {
+		t.Fatal("sanitized export leaked secret")
+	}
+	if restored.requests[0].ReqBody != body || restored.requests[0].Trace.UpstreamAttempts[0].Request != body {
+		t.Fatal("sanitized export modified original")
+	}
+	manifest := buildFeedbackManifest(FeedbackExportOptions{Raw: true}, time.Time{}, time.Time{}, nil, restored.requests)
+	if manifest["redacted"] != false || manifest["requestBodyLimit"] != 0 {
+		t.Fatal("raw export manifest incorrect")
 	}
 }

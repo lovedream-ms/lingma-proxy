@@ -316,7 +316,7 @@ func TestVerifyHarnessRejectedOutputDiagnostics(t *testing.T) {
 	}
 	attempts := records[0].Trace.UpstreamAttempts
 	raw, _ := json.Marshal(attempts)
-	if len(attempts) != 2 || attempts[0].Phase != "initial" || attempts[1].Phase != "repair" || !strings.Contains(string(raw), "missing_tool") || strings.Contains(string(raw), "secret-example") || !strings.Contains(string(raw), "advertised_tools") {
+	if len(attempts) != 2 || attempts[0].Phase != "initial" || attempts[1].Phase != "repair" || !strings.Contains(string(raw), "missing_tool") || !strings.Contains(string(raw), "secret-example") || !strings.Contains(string(raw), "advertised_tools") {
 		t.Fatalf("diagnostics missing or unsafe: %s", raw)
 	}
 	if records[0].Diagnosis.Code != "tool_protocol_error" {
