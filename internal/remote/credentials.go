@@ -25,6 +25,7 @@ type Credential struct {
 	Source          string
 	TokenExpireTime int64
 	Desktop         *DesktopCredentialContext
+	Workbench       *WorkbenchAuth
 }
 
 type CredentialPickPolicy string
@@ -57,12 +58,16 @@ type storedCredentialFile struct {
 		UserID          string                    `json:"user_id"`
 		MachineID       string                    `json:"machine_id"`
 		Desktop         *DesktopCredentialContext `json:"qodercn,omitempty"`
+		Workbench       *WorkbenchAuth            `json:"qoder_app,omitempty"`
 	} `json:"auth"`
 }
 
 func LoadCredential(authFile string) (Credential, error) {
 	if path := strings.TrimSpace(authFile); path != "" {
 		return loadCredentialFile(expandHome(path))
+	}
+	if cred, found, err := loadWorkbenchCredential(); found {
+		return cred, err
 	}
 	if cred, found, err := loadDesktopCredential(); found {
 		return cred, err
@@ -75,6 +80,13 @@ func LoadCredential(authFile string) (Credential, error) {
 func CredentialCompatibilityWarning(authFile string) string {
 	if strings.TrimSpace(authFile) != "" {
 		return ""
+	}
+	for _, root := range workbenchRoots() {
+		if _, err := os.Stat(filepath.Join(root, "auth.v1.dat")); err == nil {
+			// Loading the workbench reports its own authentication errors.
+			// A stale IDE login must not produce a misleading compatibility banner.
+			return ""
+		}
 	}
 	if _, found, err := loadDesktopCredential(); found {
 		if err == nil {
@@ -103,6 +115,13 @@ func CredentialCompatibilityWarning(authFile string) string {
 func LoadCredentialByPolicy(authFile string, policy CredentialPickPolicy) (Credential, error) {
 	if path := strings.TrimSpace(authFile); path != "" || policy == "" || policy == CredentialPickAuto {
 		return LoadCredential(path)
+	}
+	// A current desktop login must not be replaced by a legacy cache on export.
+	if cred, found, err := loadWorkbenchCredential(); found {
+		return cred, err
+	}
+	if cred, found, err := loadDesktopCredential(); found {
+		return cred, err
 	}
 
 	var best credentialCandidate
@@ -144,6 +163,7 @@ func SaveCredentialFile(cred Credential, path string) error {
 	stored.Auth.UserID = cred.UserID
 	stored.Auth.MachineID = cred.MachineID
 	stored.Auth.Desktop = cred.Desktop
+	stored.Auth.Workbench = cred.Workbench
 
 	data, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
@@ -206,6 +226,9 @@ func loadCredentialFile(path string) (Credential, error) {
 	var stored storedCredentialFile
 	if err := json.Unmarshal(body, &stored); err != nil {
 		return Credential{}, fmt.Errorf("parse remote auth file: %w", err)
+	}
+	if stored.Auth.Workbench != nil {
+		return resolveWorkbenchCredential(*stored.Auth.Workbench, path, true)
 	}
 	cred := Credential{
 		CosyKey:         stored.Auth.CosyKey,

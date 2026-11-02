@@ -114,6 +114,7 @@ type TokenStats struct {
 
 // ModelInfo represents a model returned by /v1/models
 type ModelInfo struct {
+	Enabled             *bool                         `json:"enabled,omitempty"`
 	AdapterCapabilities map[string]service.Capability `json:"adapter_capabilities"`
 
 	ContextWindow    int      `json:"context_window"`

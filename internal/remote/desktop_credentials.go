@@ -26,6 +26,7 @@ XcW+ML9FoCI6AOvOzwIDAQAB
 // DesktopCredentialContext travels with exported credentials so Linux/headless
 // deployments use the same gateway and machine identity as the desktop login.
 type DesktopCredentialContext struct {
+	ClientType     string `json:"client_type,omitempty"`
 	BaseURL        string `json:"base_url"`
 	InferenceURL   string `json:"inference_url,omitempty"`
 	Version        string `json:"version,omitempty"`
@@ -41,6 +42,7 @@ type desktopUser struct {
 	ID                  string          `json:"id"`
 	AccountID           string          `json:"accountId"`
 	Name                string          `json:"name"`
+	Email               string          `json:"email"`
 	Token               string          `json:"token"`
 	RefreshToken        string          `json:"refreshToken"`
 	ExpireTime          json.RawMessage `json:"expireTime"`
@@ -78,7 +80,9 @@ func loadDesktopCredential() (Credential, bool, error) {
 		if err != nil {
 			// An installed but unused profile must not mask a valid legacy login.
 			if status.LoggedIn == nil {
-				continue
+				if _, machineErr := os.Stat(filepath.Join(root, "SharedClientCache", "cache", "machine_token.json")); machineErr != nil {
+					continue
+				}
 			}
 			return Credential{}, true, fmt.Errorf("read current QoderCN login: %w", err)
 		}
@@ -184,6 +188,9 @@ func encryptDesktopUserWithKey(user desktopUser, public *rsa.PublicKey) (string,
 		"staffId": "", "avatar_url": "", "security_oauth_token": user.Token, "refresh_token": user.RefreshToken, "expire_time": 0, "key": "", "encrypt_user_info": "",
 		"user_source_channel": "", "account_source": "qodercn_2_0", "login_method": "2.0", "user_type": user.UserType, "data_policy_agreed": user.PrivacyPolicyAgreed,
 		"email": "", "is_data_policy_modifiable": false, "is_quota_exceeded": false, "organization_tags": nil,
+	}
+	if user.LoginSource == "workbench" {
+		payload = map[string]any{"uid": user.ID, "aid": "", "name": user.Name, "email": user.Email, "security_oauth_token": user.Token}
 	}
 	plain, err := json.Marshal(payload)
 	if err != nil {

@@ -77,7 +77,7 @@ onMounted(loadCachedModels)
     <div class="page-title">
       <div>
         <h1>模型</h1>
-        <p>来自 Lingma / QoderCN 的可用模型列表，第三方客户端可以直接使用这些 ID。</p>
+        <p>展示上游模型目录及当前账号的可用状态，第三方客户端可使用对应的模型 ID。</p>
       </div>
       <button class="primary-button" type="button" :disabled="loading" @click="refresh">
         {{ loading ? '刷新中...' : '刷新模型' }}
@@ -102,7 +102,7 @@ onMounted(loadCachedModels)
     <section class="glass-panel">
       <div class="panel-header">
         <div>
-          <h2>可用模型</h2>
+          <h2>模型目录</h2>
           <p>模型目录、代理适配路径与当前环境可用性分别显示。标记不代表此模型已通过生成测试；上下文可能包含兼容提示。</p>
         </div>
         <input v-model="query" class="search-input" type="search" placeholder="搜索模型" style="max-width: 260px" />
@@ -127,11 +127,12 @@ onMounted(loadCachedModels)
             <div class="model-meta">{{ model.id }}</div>
           </div>
           <div class="model-specs">
+            <span v-if="model.enabled !== undefined && model.enabled !== null" class="spec-chip" :title="model.enabled ? '上游标记当前账号可用' : '上游标记当前账号不可用，请检查额度、组织权限或账号策略'">{{ model.enabled ? '账号可用' : '当前账号不可用' }}</span>
             <span class="spec-chip strong">{{ modelSpec(model).context }}</span>
             <span class="spec-chip">{{ modelSpec(model).capability }}</span>
             <span class="spec-chip muted-chip">{{ modelSpec(model).source }}</span>
  <span class="spec-chip" :title="model.adapter_capabilities?.tools?.detail">工具：提示适配</span>
- <span class="spec-chip" :title="model.adapter_capabilities?.images?.detail">图像：需要 IPC</span>
+ <span class="spec-chip" :title="model.adapter_capabilities?.images?.detail">{{ model.adapter_capabilities?.images?.status === 'native_remote' ? '图像：远程直传' : '图像：需要 IPC' }}</span>
  <span class="spec-chip" :title="model.adapter_capabilities?.structured_output?.detail">严格 JSON Schema：不支持</span>
           </div>
         </button>

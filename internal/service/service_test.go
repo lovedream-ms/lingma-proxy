@@ -2,7 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +15,85 @@ import (
 	"lingma-ipc-proxy/internal/remote"
 	"lingma-ipc-proxy/internal/toolemulation"
 )
+
+func TestRemoteImagesNeverRequireIPC(t *testing.T) {
+	for _, mode := range []string{"image-only", "image-and-tool", "image-tool-repair"} {
+		t.Run(mode, func(t *testing.T) {
+			attempts := 0
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/algo/api/v2/model/list" {
+					fmt.Fprint(w, `{"app":[{"key":"vision","display_name":"Vision","enable":true,"is_vl":true}]}`)
+					return
+				}
+				attempts++
+				var body struct {
+					Images   []string `json:"image_urls"`
+					Messages []struct {
+						Content any `json:"content"`
+					} `json:"messages"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if len(body.Images) != 1 || body.Images[0] != "data:image/png;base64,AAAA" {
+					t.Error("image payload lost")
+				}
+				foundImage := false
+				for _, message := range body.Messages {
+					if parts, ok := message.Content.([]any); ok {
+						for _, part := range parts {
+							if item, ok := part.(map[string]any); ok && item["type"] == "image_url" {
+								foundImage = true
+							}
+						}
+					}
+				}
+				if !foundImage {
+					t.Error("image missing from multimodal messages")
+				}
+				var chunk any
+				if mode == "image-only" || (mode == "image-tool-repair" && attempts == 1) {
+					chunk = map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": "red square"}}}}
+				} else if mode == "image-tool-repair" {
+					chunk = map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": "```json action\n{\"tool\":\"report_image\",\"parameters\":{\"description\":\"red square\"}}\n```"}}}}
+				} else {
+					chunk = map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call-image", "type": "function", "function": map[string]any{"name": "report_image", "arguments": `{"description":"red square"}`}}}}}}}
+				}
+				data, _ := json.Marshal(chunk)
+				fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", data)
+			}))
+			defer upstream.Close()
+			auth := filepath.Join(t.TempDir(), "auth.json")
+			if err := remote.SaveCredentialFile(remote.Credential{CosyKey: "synthetic-key", EncryptUserInfo: "synthetic-info", UserID: "user", MachineID: "machine"}, auth); err != nil {
+				t.Fatal(err)
+			}
+			zero := 0
+			svc := New(Config{Backend: BackendRemote, RemoteBaseURL: upstream.URL, RemoteAuthFile: auth, RemoteRetryCount: &zero, Pipe: `\\.\pipe\missing-image-test`, Timeout: time.Second})
+			defer svc.Close()
+			req := ChatRequest{Model: "vision", Messages: []ChatMessage{{Role: "user", Text: "Describe the image", Images: []Image{{MediaType: "image/png", Data: "AAAA"}}}}}
+			if mode != "image-only" {
+				req.Tools = []toolemulation.ToolDef{{Name: "report_image", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"description": map[string]any{"type": "string"}}, "required": []any{"description"}}}}
+				req.ToolChoice = toolemulation.ToolChoice{Mode: "tool", Name: "report_image"}
+			}
+			result, err := svc.Generate(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "image-only" && result.Text != "red square" {
+				t.Fatalf("image response: %+v", result)
+			}
+			if mode != "image-only" && (len(result.ToolCalls) != 1 || result.ToolCalls[0].Name != "report_image") {
+				t.Fatalf("image tool response: %+v", result)
+			}
+			if mode == "image-tool-repair" && attempts != 2 {
+				t.Fatalf("repair attempts=%d", attempts)
+			}
+			if svc.CapabilityProfile()["images"].Status != "native_remote" {
+				t.Fatal("remote image capability still requires IPC")
+			}
+		})
+	}
+}
 
 func TestVerify429AndQuotaCanUseConfiguredModelFallback(t *testing.T) {
 	for _, err := range []*remote.UpstreamError{

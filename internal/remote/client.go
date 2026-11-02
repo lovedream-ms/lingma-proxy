@@ -92,6 +92,7 @@ type baseURLCacheFile struct {
 }
 
 type Model struct {
+	Enabled             *bool          `json:"enabled,omitempty"`
 	ThinkingConfig      map[string]any `json:"thinking_config,omitempty"`
 	MaxContextLength    int            `json:"max_context_length,omitempty"`
 	ContextOptions      []int          `json:"context_options,omitempty"`
@@ -389,13 +390,13 @@ func (c *Client) listModelsWithCredential(ctx context.Context, cred Credential) 
 	if resp.StatusCode >= 400 {
 		return nil, c.modelListStatusError(resp.StatusCode, string(body))
 	}
-	parsed, err := modelmeta.ParseJSON(body)
+	parsed, err := modelmeta.ParseJSON(body, cred.Workbench != nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse model list response: %w", err)
 	}
 	models := make([]Model, 0, len(parsed))
 	for _, m := range parsed {
-		models = append(models, Model{ThinkingConfig: m.ThinkingConfig, Key: m.ID, DisplayName: m.Name, Enable: true, ContextWindow: m.ContextWindow, MaxContextLength: m.MaxContextLength, ContextOptions: m.ContextOptions, MaxInputTokens: m.MaxInputTokens, SupportsVision: m.SupportsVision, SupportsVisionKnown: m.SupportsVisionKnown})
+		models = append(models, Model{Enabled: m.Enabled, ThinkingConfig: m.ThinkingConfig, Key: m.ID, DisplayName: m.Name, Enable: m.Enabled == nil || *m.Enabled, ContextWindow: m.ContextWindow, MaxContextLength: m.MaxContextLength, ContextOptions: m.ContextOptions, MaxInputTokens: m.MaxInputTokens, SupportsVision: m.SupportsVision, SupportsVisionKnown: m.SupportsVisionKnown})
 	}
 	if c.autoBaseURL {
 		cacheSuccessfulBaseURL(baseURL)
@@ -454,7 +455,11 @@ func (c *Client) chatAttempt(ctx context.Context, request ChatRequest, onDelta f
 		return nil, fmt.Errorf("invalid base URL: %w", err)
 	}
 	requestID := newHexID()
-	body, err := c.buildBody(requestID, request, c.credentialVersion(cred))
+	product := "jb_plugin"
+	if cred.Desktop != nil && cred.Desktop.ClientType == "10" {
+		product = "app"
+	}
+	body, err := c.buildBody(requestID, request, c.credentialVersion(cred), product)
 	if err != nil {
 		return nil, err
 	}
@@ -589,6 +594,10 @@ func (c *Client) buildBody(requestID string, request ChatRequest, versions ...st
 	if len(versions) > 0 {
 		version = versions[0]
 	}
+	product := "jb_plugin"
+	if len(versions) > 1 && versions[1] == "app" {
+		product = "app"
+	}
 	temperature := 0.1
 	if request.Temperature != nil {
 		temperature = *request.Temperature
@@ -630,7 +639,7 @@ func (c *Client) buildBody(requestID string, request ChatRequest, versions ...st
 		},
 		"messages": projectMessages(request),
 		"business": map[string]any{
-			"product":  "jb_plugin",
+			"product":  product,
 			"version":  version,
 			"type":     "memory",
 			"id":       newUUID(),
@@ -911,6 +920,17 @@ func (c *Client) headers(cred Credential, path string, body string) (map[string]
 		headers["Cosy-Clienttype"] = "0"
 		headers["Cosy-Organization-Id"] = desktop.OrganizationID
 		headers["Cosy-Data-Policy"] = desktop.DataPolicy
+		if desktop.ClientType == "10" {
+			// Legacy Login-Version/Appcode/machine headers select a different
+			// gateway policy. Match the workbench's authentication contract.
+			headers = map[string]string{
+				"Authorization": headers["Authorization"], "Cosy-Key": cred.CosyKey,
+				"Cosy-Date": date, "Cosy-User": cred.UserID, "Cosy-Version": version,
+				"Cosy-Clienttype": "10", "Cosy-Business-Product": "app",
+				"X-IDE-Platform": "app", "X-Version": version,
+				"Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": "Qoder",
+			}
+		}
 	}
 
 	// Sanitize headers to prevent injection attacks

@@ -121,6 +121,7 @@ type rawMessage struct {
 }
 
 type modelResponse struct {
+	Enabled             *bool                         `json:"enabled,omitempty"`
 	ThinkingConfig      map[string]any                `json:"thinking_config,omitempty"`
 	AdapterCapabilities map[string]service.Capability `json:"adapter_capabilities"`
 
@@ -421,6 +422,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	created := time.Now().Unix()
 	for _, model := range models {
 		data = append(data, modelResponse{
+			Enabled:             model.Enabled,
 			ThinkingConfig:      model.ThinkingConfig,
 			AdapterCapabilities: s.svc.CapabilityProfile(),
 			ID:                  model.ID,
@@ -569,6 +571,7 @@ func (s *Server) handleLMStudioModels(w http.ResponseWriter, r *http.Request) {
 		contextWindow := model.ContextWindow
 		item := map[string]any{
 			"id":                 model.ID,
+			"enabled":            model.Enabled,
 			"key":                model.ID,
 			"display_name":       model.Name,
 			"type":               "llm",
@@ -622,6 +625,7 @@ func (s *Server) handleOllamaTags(w http.ResponseWriter, r *http.Request) {
 		}
 		item := map[string]any{
 			"name":             model.ID,
+			"enabled":          model.Enabled,
 			"model":            model.ID,
 			"modified_at":      time.Now().UTC().Format(time.RFC3339),
 			"size":             0,

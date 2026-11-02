@@ -15,6 +15,14 @@ import (
 )
 
 func readDesktopUser(root string) ([]byte, bool, error) {
+	return readWindowsDesktopSecret(root, false)
+}
+
+func readWorkbenchUser(root string) ([]byte, bool, error) {
+	return readWindowsDesktopSecret(root, true)
+}
+
+func readWindowsDesktopSecret(root string, workbench bool) ([]byte, bool, error) {
 	state, err := os.ReadFile(filepath.Join(root, "Local State"))
 	if os.IsNotExist(err) {
 		return nil, false, nil
@@ -42,6 +50,13 @@ func readDesktopUser(root string) ([]byte, bool, error) {
 	defer windows.LocalFree(windows.Handle(uintptr(unsafe.Pointer(output.Data))))
 	key := append([]byte(nil), unsafe.Slice(output.Data, int(output.Size))...)
 	defer clear(key)
+	if workbench {
+		sealed, err := os.ReadFile(filepath.Join(root, "auth.v1.dat"))
+		if err != nil {
+			return nil, true, fmt.Errorf("read Qoder workbench login: %w", err)
+		}
+		return decryptDesktopSecret(key, sealed)
+	}
 	sealed, err := readDesktopSecret(filepath.Join(root, "User", "globalStorage", "state.vscdb"))
 	if err != nil {
 		return nil, true, err

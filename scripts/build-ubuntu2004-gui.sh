@@ -82,7 +82,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: Lingma Proxy local build <noreply@localhost>
-Depends: $depends, libappindicator3-1 (= $appindicator_version)
+Depends: $depends, libappindicator3-1 (= $appindicator_version), python3, libsecret-tools
 Recommends: fonts-wqy-zenhei | fonts-noto-cjk
 Description: Lingma Proxy desktop for Ubuntu 20.04
  OpenAI/Anthropic compatible proxy with close-to-tray support.

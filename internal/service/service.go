@@ -168,6 +168,7 @@ type StreamResult struct {
 }
 
 type Model struct {
+	Enabled             *bool          `json:"enabled,omitempty"`
 	ThinkingConfig      map[string]any `json:"thinking_config,omitempty"`
 	MaxContextLength    int            `json:"max_context_length,omitempty"`
 	ContextOptions      []int          `json:"context_options,omitempty"`
@@ -358,6 +359,7 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 			}
 			// Copy context window and vision support info from remote model
 			out = append(out, Model{
+				Enabled:             model.Enabled,
 				ThinkingConfig:      model.ThinkingConfig,
 				ID:                  id,
 				Name:                name,
@@ -533,12 +535,6 @@ func (s *Service) generateRemoteInternal(
 	emulateTools bool,
 ) (*ChatResult, error) {
 	emulateTools = emulateTools || shouldEmulateRemoteTools(req)
-	if requestHasImages(req) {
-		if len(req.Tools) > 0 && req.ToolChoice.Mode != "none" {
-			return s.generateRemoteWithImageContext(ctx, req, onDelta)
-		}
-		return s.generateWithReconnect(ctx, req, onDelta)
-	}
 	if strings.TrimSpace(req.Model) == "" {
 		req.Model = s.DefaultModel()
 	}
@@ -582,20 +578,6 @@ func (s *Service) generateRemoteInternal(
 		}
 	}
 	return nil, lastErr
-}
-
-func (s *Service) generateRemoteWithImageContext(
-	ctx context.Context,
-	req ChatRequest,
-	onDelta func(StreamEvent),
-) (*ChatResult, error) {
-	imageReq := requestForImageContext(req)
-	imageResult, err := s.generateWithReconnect(ctx, imageReq, nil)
-	if err != nil {
-		return nil, fmt.Errorf("image context extraction through IPC failed: %w", err)
-	}
-	remoteReq := requestWithImageContext(req, imageResult.Text)
-	return s.generateRemoteInternal(ctx, remoteReq, onDelta, true)
 }
 
 func (s *Service) generateRemoteWithModel(
@@ -804,7 +786,7 @@ func shouldEmulateRemoteTools(req ChatRequest) bool {
 func remoteMessagesForChat(req ChatRequest, prompt string, emulateTools bool) []remote.Message {
 	if emulateTools && shouldEmulateRemoteTools(req) {
 		if prompt = strings.TrimSpace(prompt); prompt != "" {
-			return []remote.Message{{Role: "user", Content: prompt}}
+			return []remote.Message{{Role: "user", Content: prompt, Images: remoteImagesFromRequest(req)}}
 		}
 	}
 	messages := remoteMessagesFromRequest(req)

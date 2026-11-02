@@ -10,6 +10,7 @@ import (
 
 // Model is the common model catalogue format used by IPC and HTTP upstreams.
 type Model struct {
+	Enabled             *bool
 	ThinkingConfig      map[string]any `json:"thinking_config,omitempty"`
 	ID                  string
 	Name                string
@@ -53,7 +54,8 @@ func Vision(ids ...string) bool {
 
 // Parse collects all supported scenes and envelopes, deduplicating by the
 // upstream routing ID rather than a human display name or scene count.
-func Parse(raw any) []Model {
+func Parse(raw any, includeDisabled ...bool) []Model {
+	keepDisabled := len(includeDisabled) > 0 && includeDisabled[0]
 	seen := map[string]int{}
 	var out []Model
 	var walk func(string, any)
@@ -70,13 +72,19 @@ func Parse(raw any) []Model {
 				id = text(v, "model")
 			}
 			if id != "" && name != "" {
-				if enabled, ok := v["enable"].(bool); ok && !enabled {
+				if enabled, ok := v["enable"].(bool); ok && !enabled && !keepDisabled {
 					return
 				}
-				if enabled, ok := v["enabled"].(bool); ok && !enabled {
+				if enabled, ok := v["enabled"].(bool); ok && !enabled && !keepDisabled {
 					return
 				}
 				model := Model{ID: id, Name: name, Scene: scene, ContextWindow: ContextWindow(id, name, text(v, "model")), SupportsVision: Vision(id, name, text(v, "model"))}
+				for _, key := range []string{"enable", "enabled"} {
+					if enabled, ok := v[key].(bool); ok {
+						model.Enabled = &enabled
+						break
+					}
+				}
 				model.ThinkingConfig, _ = v["thinking_config"].(map[string]any)
 				for _, key := range []string{"max_input_tokens", "maxInputTokens"} {
 					if n := positiveInt(v[key]); n > 0 {
@@ -135,6 +143,9 @@ func Parse(raw any) []Model {
 					}
 				}
 				if i, ok := seen[id]; ok {
+					if out[i].Enabled == nil || (model.Enabled != nil && *model.Enabled) {
+						out[i].Enabled = model.Enabled
+					}
 					if out[i].ThinkingConfig == nil {
 						out[i].ThinkingConfig = model.ThinkingConfig
 					}
@@ -218,14 +229,14 @@ func positiveInt(v any) int {
 }
 
 // ParseJSON retains JSON number precision when reading catalogue responses.
-func ParseJSON(body []byte) ([]Model, error) {
+func ParseJSON(body []byte, includeDisabled ...bool) ([]Model, error) {
 	decoder := json.NewDecoder(strings.NewReader(string(body)))
 	decoder.UseNumber()
 	var raw any
 	if err := decoder.Decode(&raw); err != nil {
 		return nil, fmt.Errorf("parse model catalogue: %w", err)
 	}
-	models := Parse(raw)
+	models := Parse(raw, includeDisabled...)
 	if len(models) == 0 {
 		return nil, fmt.Errorf("model catalogue contains no enabled models")
 	}

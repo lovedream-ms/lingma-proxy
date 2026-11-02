@@ -40,6 +40,13 @@ func TestVerifyWindowsReadOnlyDesktopLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	sealed := append(append([]byte("v10"), nonce...), aead.Seal(nil, nonce, plain, nil)...)
+	if err := os.WriteFile(filepath.Join(root, "auth.v1.dat"), sealed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	workbenchPlain, supported, err := readWorkbenchUser(root)
+	if err != nil || !supported || string(workbenchPlain) != string(plain) {
+		t.Fatalf("workbench encrypted file roundtrip failed: %v", err)
+	}
 	buffer := make([]int, len(sealed))
 	for i, value := range sealed {
 		buffer[i] = int(value)

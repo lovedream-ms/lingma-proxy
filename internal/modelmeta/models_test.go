@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestWorkbenchCatalogueRetainsAccountAvailability(t *testing.T) {
+	var entries []string
+	for i := 0; i < 11; i++ {
+		entries = append(entries, fmt.Sprintf(`{"key":"route-%d","display_name":"Model %d","enable":%t}`, i, i, i == 0))
+	}
+	body := []byte(`{"app":[` + strings.Join(entries, ",") + `]}`)
+	legacy, err := ParseJSON(body)
+	if err != nil || len(legacy) != 1 {
+		t.Fatalf("legacy filtering changed: %d %v", len(legacy), err)
+	}
+	models, err := ParseJSON(body, true)
+	if err != nil || len(models) != 11 {
+		t.Fatalf("complete catalog lost entries: %d %v", len(models), err)
+	}
+	for i, model := range models {
+		if model.Enabled == nil || *model.Enabled != (i == 0) {
+			t.Fatalf("account availability changed for %s", model.ID)
+		}
+	}
+}
+
 func TestVerifyCatalogueAllScenesAndUpstreamMetadata(t *testing.T) {
 	var entries []string
 	for i := 0; i < 14; i++ {

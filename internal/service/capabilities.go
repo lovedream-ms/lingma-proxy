@@ -8,7 +8,7 @@ type Capability struct {
 // CapabilityProfile describes the adapter path, not a promise of model quality.
 func (s *Service) CapabilityProfile() map[string]Capability {
 	tools := Capability{"emulated", "当前常规工具请求通过提示和 action block 适配，实际可靠性需要按模型验证"}
-	images := Capability{"requires_ipc", "当前图片路径需要可连接的本地 Lingma / QoderCN IPC；目录视觉标记不表示当前环境已验证"}
+	images := Capability{"native_remote", "通过远端 HTTP 直接发送图片，不依赖本地 IPC；需要所选模型支持视觉"}
 	reasoning := Capability{"conditional", "仅当远端实际输出独立思考块时转发；支持情况取决于模型和网关"}
 	if s.backend() == BackendIPC {
 		tools = Capability{"emulated", "通过提示和 action block 模拟工具调用"}
