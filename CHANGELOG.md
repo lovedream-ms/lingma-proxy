@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased (target: v1.6.20)
+## Unreleased (target: v1.6.21)
+
+## v1.6.21 - 2026-11-02
+
+- Restore Remote API access with the new Qoder CN workbench login: read encrypted auth.v1.dat, exchange and cache JobTokens, and retain enterprise authentication context in portable exports. Refresh and persist rotated portable credentials before subsequent requests.
+- Support Windows DPAPI/AES-GCM and Linux Chromium v10/basic storage or v11/Secret Service login files. Add Python/libsecret package dependencies for Linux credential discovery; unsupported keyrings require a portable export.
+- Use the bundled CLI protocol version instead of the desktop shell version for COSY requests. Preserve the full workbench model catalog, including Fast, and expose the upstream enabled flag through compatible discovery routes and the desktop model page.
+- Send Remote image requests and image/tool combinations directly over HTTP instead of requiring an IDE IPC pipe. Preserve images in tool-repair requests and update adapter capability labels.
+- Add authentication rotation, catalog availability, platform decryption, and image/tool/repair regressions. Windows and Linux live checks cover catalog discovery, generation, image recognition, and image tool calls; model availability remains subject to account quota and policy.
+- 修复新版 Qoder CN 认证、模型目录缺项及图片请求误连旧 IPC；支持新版便携凭据和 Linux 登录读取。
 
 ## v1.6.20 - 2026-10-27
 

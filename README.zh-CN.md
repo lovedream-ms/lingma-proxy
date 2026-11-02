@@ -16,7 +16,7 @@ Lingma Proxy 将通义灵码 / QoderCN 暴露为标准的 **OpenAI 兼容**和**
 
 关闭桌面窗口会保持代理继续服务；使用托盘恢复或显式退出。没有托盘主机的 Linux 最小化到任务栏。登录自动启动是单独的用户设置。设置暴露默认模型、并发数（1–16）、远程重试次数（0–10）、退避和工具流兼容性。显式的零/假设置会在重启和服务器包导出后保留。不需要额外的系统服务。
 
-Windows 可以通过 DPAPI 读取当前用户的较新 QoderCN Electron 登录，而无需更改其凭据数据库。导出的凭据保留目录/推理网关和机器身份，以便在其他平台上使用。Linux/macOS 上的本地 Electron 登录解密尚未实现；在那里使用 IPC 或导出的凭据。模型可用性来自账户目录，无需生成探测。
+默认优先读取新版 Qoder CN 工作台的 `auth.v1.dat`，通过 OpenAPI 换取并缓存 JobToken，再以 COSY 签名直连模型网关。Windows 使用当前用户的 DPAPI/AES-GCM；Linux 支持 Chromium v10 基础存储和 v11 Secret Service，需安装 `python3`、`libsecret-tools` 并解锁同一桌面会话的钥匙环。其他钥匙环及 macOS 可使用导出的便携凭据。导出保留企业认证上下文和刷新凭据，支持无桌面 Linux 部署；便携凭据刷新后会保存轮换结果。完整模型目录保留上游 `enabled` 状态，模型存在不代表当前账号额度或策略允许调用。
 
 GUI 和控制台共享由 `LINGMA_PROXY_CONFIG` 选择的配置文件；否则重用现有配置，默认保存路径为 `~/.config/lingma-proxy/config.json`。显式桌面配置文件具有单独的实例锁和 `<config>.state.json` 缓存。对于与现有 8095 实例并行的验证，使用端口 8096 和单独的配置文件。协议契约和客户端限制见 [usage-reporting.md](docs/usage-reporting.md)。构建前端后运行 `go test ./...` 和 `go vet ./...`；Linux 还需要 GTK/WebKit/AppIndicator 开发包和 `-tags legacy_appindicator`。
 
@@ -27,7 +27,7 @@ GUI 和控制台共享由 `LINGMA_PROXY_CONFIG` 选择的配置文件；否则�
 - **访问**默认为回环。非回环监听器需要 `api_key`（或 `LINGMA_PROXY_API_KEY`）。通过 `Authorization: Bearer <key>` 或 `x-api-key` 发送它。当配置时，调试端点需要 `admin_key`；否则它们仅限于经过身份验证的回环访问。`allowed_origins` 接受明确的浏览器来源，从不使用 `*`。导出的服务器包在 `ACCESS_KEY.txt` 中包含新的客户端密钥。
 - **日志**默认为 `log_mode: "raw"`，完整保存成功与失败的原始正文，不脱敏、不设单条长度上限；旧 `errors` / `full` 自动迁移为 `raw`，仍可手动选择 `metadata`。默认 16 MiB 历史预算和七天保留期，超出时淘汰旧记录（最新一条即使超预算也保留）；反馈包可选原始或脱敏导出。鉴权头与登录凭据文件不记录。历史过期不会重置累积使用情况；每日/模型趋势仅覆盖保留的推理记录。大型请求体默认限制为 32 MiB。
 - **客户端设置**预览并合并 Claude Code、Codex CLI 和 Continue 配置，仅在点击应用后生效。原始备份与客户端配置一起备份；拒绝后续更改后的陈旧预览和还原。Codex 添加 `lingma_proxy` 配置文件：运行 `codex --profile lingma_proxy`。现有默认值保持不变。TOML/YAML 注释在备份中保留，不在重新生成的配置中。
-- **功能**描述实际的适配器路径。当前工具请求使用 prompt/action 适配；图片需要有效的 IPC；不强制执行严格的 JSON Schema。功能标签不是每模型生成测试结果。不虚构未知的账户余额和费用。
+- **功能**描述实际的适配器路径。当前工具请求使用原生工具调用与 prompt/action 修复；Remote 图片通过 HTTP 直传，需模型支持视觉；不强制执行严格的 JSON Schema。功能标签不是每模型生成测试结果。不虚构未知的账户余额和费用。
 - 可选的 `model_aliases` 映射稳定客户端名称到上游 ID，例如 `{"coding":"kmodel"}`。在设置中配置它们。
 
 ## 模型可用性免责声明
@@ -70,7 +70,7 @@ GUI 和控制台共享由 `LINGMA_PROXY_CONFIG` 选择的配置文件；否则�
 ## 当前版本
 
 <!-- VERSION:CURRENT:BEGIN -->
-当前桌面应用版本：`v1.6.20`。
+当前桌面应用版本：`v1.6.21`。
 
 版本号以 [VERSION](./VERSION) 为准。运行 `./scripts/sync-version.sh`，将版本同步到 [desktop/wails.json](./desktop/wails.json)、桌面 UI 和发布文档。
 <!-- VERSION:CURRENT:END -->
@@ -192,7 +192,7 @@ Feishu Bridge 功能位于 `feat/feishu-bridge-go` 分支上，不包含在正�
 - **Anthropic 流式工具调用加固**以便流式客户端如 Claude Code 接收解析的 `tool_use` 事件，同时默认流保持增量；完整聚合可用 `LINGMA_AGGREGATE_TOOL_STREAM=1`。
 - **图像输入**用于 OpenAI `image_url` 和 Anthropic 图像块。
 - **本地和远程图像规范化**用于 data URLs、HTTP URLs、`file://` URLs 和绝对本地路径，大型图像自动 JPEG 降采样。
-- **远程模式图像回退**以便图像请求使用经过验证的 Lingma IPC 图像管道；图像 + 工具请求通过 IPC 提取图像上下文，然后返回到 Remote API 原生工具调用。
+- **远程模式图像直传**将图片和图像 + 工具请求直接发送到 Remote API，工具修复请求保留原图片，不依赖 IDE IPC。
 - **请求日志图像脱敏**以便大型 base64 负载显示为图像标记，而不是破坏桌面日志视图。
 - **更多请求参数兼容性**以便更严格的客户端可以连接而无需自定义补丁。
 - **完整的请求和响应记录**在桌面应用中用于调试 400/500 错误。
@@ -291,10 +291,10 @@ Feishu Bridge 功能位于 `feat/feishu-bridge-go` 分支上，不包含在正�
 
 重要行为：
 
-- 远程 API 模式仍使用 Lingma 的 IPC 图像管道进行图像理解，因为直接远程聊天端点不能可靠地消费本地 `file://` 和 data URL 图像。
+- Remote API 模式将规范化后的图片直接发送到上游模型；已验证 OpenAI/Anthropic 图片请求及图片 + 工具调用，不需要本地 IDE IPC。
 - IPC 图像 URI 方案是运行时特定的：QoderCN 使用 `qodercn:///agent/file?path=...`，而旧版 Lingma 运行时继续使用 `lingma:///agent/file?path=...`。
-- 如果请求包含图像和工具，代理首先从最新图像承载的用户消息创建紧凑的仅图像 IPC 轮次，附加提取的图像上下文到原始请求，然后使用 Remote API 原生工具调用。
-- 由于该图像回退，Lingma App / IDE 插件必须保持运行以进行图像请求。如果完全退出 Lingma，仅文本远程 API 调用仍可工作，但图像理解将失败并带有重新打开 Lingma 提示。
+- 图像和工具一起保留在 Remote 请求中；需要 prompt/action 修复时，修复请求也会携带图片。
+- Remote 图像理解依赖所选模型的视觉能力及账号可用性。IPC 模式仍需要运行中的本地 IPC；Remote 模式无需此管道。
 - 请求日志脱敏大型图像负载，因此使用调试端点或桌面请求详情确认图像标记存在，而不暴露完整 base64 体。
 
 ## 架构
@@ -407,7 +407,7 @@ lingma-proxy --export-server-bundle ./lingma-proxy-server-bundle.zip --remote-au
 
 - OpenAI / Anthropic 兼容文本 API、远程模型列表和 Remote API 工具调用可与 `credentials.json` 工作。
 - IPC 插件模式不起作用，因为没有本地插件套接字、named pipe 或 WebSocket 运行时。
-- 图像请求/多模态回退不可用或受限，因为当前 Remote API 图像上下文提取仍依赖于 QoderCN / Lingma IPC 图像管道。
+- 图片及图片 + 工具请求可直接使用 Remote API；需所选模型支持视觉，并满足上游账号额度和策略要求。
 
 如果您的企业网络需要 HTTP(S) 代理，显式配置：
 
