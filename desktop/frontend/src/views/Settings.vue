@@ -176,7 +176,7 @@ async function openBundleFolder() {
 
     <section class="glass-panel">
  <h2>访问与日志</h2>
- <div class="field"><label>模型别名（JSON 对象，例如 {&quot;coding&quot;:&quot;kmodel&quot;}）</label><textarea v-model="aliasesText" /></div>
+ <div class="field"><label>模型名称映射（对外名称 → 上游 ID，例如 {&quot;coding&quot;:&quot;kmodel&quot;}；未配置时使用上游显示名称）</label><textarea v-model="aliasesText" /></div>
  <p>本机监听可留空密钥；局域网监听必须设置访问密钥。管理密钥只用于调试接口，未设置时调试仅限本机。</p>
  <div class="form-grid">
   <div class="field"><label>代理访问密钥</label><input v-model="config.APIKey" type="password" autocomplete="new-password" /><button class="secondary-button" type="button" @click="config.APIKey=randomKey()">生成随机密钥</button></div>

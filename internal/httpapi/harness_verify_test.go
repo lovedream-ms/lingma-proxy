@@ -18,6 +18,10 @@ func verifyHarnessServer(t *testing.T, reply func(int, map[string]any) []map[str
 	t.Helper()
 	var count atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"chat":[{"key":"kmodel","display_name":"Kimi","enable":true},{"key":"gmodel","display_name":"GLM","enable":true}]}`)
+			return
+		}
 		var payload map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)

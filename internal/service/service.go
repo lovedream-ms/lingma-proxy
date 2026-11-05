@@ -204,6 +204,7 @@ type Service struct {
 	stickyModelID    string
 	modelLimits      map[string]int
 	modelMap         map[string]string // official name -> internal id
+	publicModelNames map[string]string // upstream id -> public name
 	remoteClient     *remote.Client
 	remoteProbeCache map[string]remoteModelProbeEntry
 }
@@ -254,7 +255,9 @@ func New(cfg Config) *Service {
 			cfg.RemoteFallbackModels = DefaultRemoteFallbackModels()
 		}
 	}
-	cfg.Model = normalizeModelForBackend(cfg.Backend, cfg.Model)
+	if cfg.ModelAliases[cfg.Model] == "" {
+		cfg.Model = normalizeModelForBackend(cfg.Backend, cfg.Model)
+	}
 	if cfg.SessionMode == "" {
 		cfg.SessionMode = SessionModeAuto
 	}
@@ -275,7 +278,10 @@ func DefaultRemoteFallbackModels() []string {
 func (s *Service) SetDefaultModel(model string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cfg.Model = normalizeModelForBackend(s.cfg.Backend, model)
+	if s.cfg.ModelAliases[model] == "" {
+		model = normalizeModelForBackend(s.cfg.Backend, model)
+	}
+	s.cfg.Model = model
 }
 
 func (s *Service) DefaultModel() string {
@@ -382,7 +388,7 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 			s.modelMap[strings.ToLower(model.Name)] = model.ID
 		}
 		s.mu.Unlock()
-		return out, nil
+		return s.mapModelCatalogue(out)
 	}
 
 	ipcClient, err := s.ensureConnected(ctx)
@@ -412,7 +418,110 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 	}
 	s.mu.Unlock()
 
-	return models, nil
+	return s.mapModelCatalogue(models)
+}
+
+// mapModelCatalogue preserves capability metadata while replacing public names.
+func (s *Service) mapModelCatalogue(models []Model) ([]Model, error) {
+	aliases := s.RuntimeConfig().ModelAliases
+	nameCounts := map[string]int{}
+	rawIDs := map[string]bool{}
+	for _, model := range models {
+		rawIDs[model.ID] = true
+		nameCounts[strings.TrimSpace(model.Name)]++
+	}
+	publicNames := map[string]string{}
+	publicIDs := map[string]bool{}
+	for _, model := range models {
+		if _, exists := aliases[model.ID]; exists {
+			return nil, fmt.Errorf("model alias %q conflicts with an upstream model ID", model.ID)
+		}
+	}
+	out := make([]Model, 0, len(models))
+	for _, model := range models {
+		names := []string{}
+		for alias, target := range aliases {
+			if target == model.ID || (model.InternalID != "" && target == model.InternalID) {
+				names = append(names, alias)
+			}
+		}
+		sort.Strings(names)
+		if len(names) == 0 {
+			name := strings.TrimSpace(model.Name)
+			if name == "" || nameCounts[name] > 1 || (rawIDs[name] && name != model.ID) {
+				name = model.ID
+			}
+			names = append(names, name)
+		}
+		for _, alias := range names {
+			if publicIDs[alias] {
+				return nil, fmt.Errorf("duplicate public model name %q", alias)
+			}
+			publicIDs[alias] = true
+			if publicNames[model.ID] == "" {
+				publicNames[model.ID] = alias
+			}
+			if model.InternalID != "" && publicNames[model.InternalID] == "" {
+				publicNames[model.InternalID] = alias
+			}
+			mapped := model
+			mapped.ID, mapped.Name = alias, alias
+			out = append(out, mapped)
+			s.mu.Lock()
+			s.modelLimits[alias] = model.ContextWindow
+			target := model.ID
+			if model.InternalID != "" {
+				target = model.InternalID
+			}
+			s.modelMap[alias] = target
+			s.mu.Unlock()
+		}
+	}
+	s.mu.Lock()
+	s.publicModelNames = publicNames
+	s.mu.Unlock()
+	return out, nil
+}
+
+// PreparePublicModel loads metadata on first use, including requests before discovery.
+func (s *Service) PreparePublicModel(ctx context.Context, model string) string {
+	s.mu.Lock()
+	loaded := s.publicModelNames != nil
+	s.mu.Unlock()
+	if !loaded {
+		_, _ = s.ListModels(ctx)
+	}
+	return s.PublicModelName(model)
+}
+
+// PublicModelName resolves a route to its client-facing name.
+func (s *Service) PublicModelName(model string) string { return s.publicModelName(model, model) }
+
+// publicModelName reports the actual fallback and preserves a requested alias.
+func (s *Service) publicModelName(actual, requested string) string {
+	aliases := s.RuntimeConfig().ModelAliases
+	if target := aliases[requested]; target != "" && (actual == requested || actual == target) {
+		return requested
+	}
+	names := []string{}
+	for alias, target := range aliases {
+		if target == actual {
+			names = append(names, alias)
+		}
+	}
+	sort.Strings(names)
+	if len(names) > 0 {
+		return names[0]
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if target := s.modelMap[requested]; target != "" && target == actual && requested != actual {
+		return requested
+	}
+	if name := s.publicModelNames[actual]; name != "" {
+		return name
+	}
+	return actual
 }
 
 func (s *Service) Generate(ctx context.Context, req ChatRequest) (result *ChatResult, err error) {
@@ -992,7 +1101,7 @@ func (s *Service) remoteAttemptModels(ctx context.Context, primary string) []str
 	seen := map[string]bool{primary: true}
 	primaryIndex := -1
 	for _, candidate := range fallbackModels {
-		model := normalizeModelForBackend(BackendRemote, candidate)
+		model := s.resolveRemoteModelID(candidate)
 		if model == "" {
 			continue
 		}
@@ -1041,7 +1150,7 @@ func (s *Service) remoteFallbackModels() []string {
 	out := make([]string, 0, len(fallbackModels))
 	seen := map[string]bool{}
 	for _, candidate := range fallbackModels {
-		model := normalizeModelForBackend(BackendRemote, candidate)
+		model := s.resolveRemoteModelID(candidate)
 		if model == "" || seen[model] {
 			continue
 		}
@@ -1930,6 +2039,9 @@ func likelyModelID(id string) bool {
 }
 
 func (s *Service) resolveInternalModelID(officialName string) string {
+	if target := s.RuntimeConfig().ModelAliases[officialName]; target != "" {
+		officialName = target
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if internalID, ok := s.modelMap[officialName]; ok && internalID != "" {

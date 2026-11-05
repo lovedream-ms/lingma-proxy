@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased (target: v1.6.21)
+## Unreleased (target: v1.7.0)
+
+## v1.7.0 - 2026-11-05
+
+- Use upstream display names as public model IDs by default. Support explicit public-name-to-upstream-ID mappings in Settings; keep raw IDs accepted for existing clients.
+- Apply names consistently to model discovery, OpenAI Chat/Responses and Anthropic streaming/non-streaming replies, default selection, IPC routing, context limits, diagnostics and fallback models. Preserve vision and thinking metadata; reject ambiguous custom names and retain raw IDs for duplicate upstream display names.
+- Default the built-in Kimi K2.8/K3.1 routes to temperature 1 when callers omit it. The previous generic default of 0.1 returned upstream HTTP 400; explicit caller temperatures remain unchanged.
+- Add discovery, cold-start, cross-protocol alias, metadata preservation, IPC routing and temperature regressions. Live text checks cover all 11 listed models and all declared effort settings: 37/37 combinations passed with retries and proxy fallback disabled after the Kimi fix. Transient upstream 429s occurred before successful retests; this does not establish image/tool behavior or reasoning quality.
+- 模型目录、请求和响应统一使用对外名称，默认采用上游显示名称，支持设置自定义映射；修复 Kimi 默认温度导致的 400 错误。
 
 ## v1.6.21 - 2026-11-02
 

@@ -599,6 +599,10 @@ func (c *Client) buildBody(requestID string, request ChatRequest, versions ...st
 		product = "app"
 	}
 	temperature := 0.1
+	// The current built-in Kimi routes reject the generic temperature default.
+	if model := strings.TrimSpace(request.Model); model == "kmodel" || model == "kmodel_latest" {
+		temperature = 1
+	}
 	if request.Temperature != nil {
 		temperature = *request.Temperature
 	}

@@ -185,7 +185,12 @@ func (e *toolLoopEvidence) blocks(calls []toolemulation.ToolCall) bool {
 
 // This boundary protects every API and backend. Tool fragments are released by
 // the HTTP adapters only from the validated final result, never speculatively.
-func (s *Service) generateGuarded(ctx context.Context, req ChatRequest, onDelta func(StreamEvent)) (*ChatResult, error) {
+func (s *Service) generateGuarded(ctx context.Context, req ChatRequest, onDelta func(StreamEvent)) (final *ChatResult, finalErr error) {
+	defer func() {
+		if final != nil {
+			final.Model = s.publicModelName(final.Model, req.Model)
+		}
+	}()
 	generate := s.generateWithReconnect
 	if s.backend() == BackendRemote {
 		generate = s.generateRemote

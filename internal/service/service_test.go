@@ -540,3 +540,23 @@ func TestNoneDoesNotEnableReasoningPrompt(t *testing.T) {
 		t.Fatalf("disabled reasoning hint: %q", hint)
 	}
 }
+
+func TestAliasCatalogueMetadataAndIPC(t *testing.T) {
+	svc := New(Config{ModelAliases: map[string]string{"friendly": "internal", "z-fallback": "fallback"}})
+	defer svc.Close()
+	svc.modelMap = map[string]string{"original": "internal"}
+	svc.modelLimits = map[string]int{}
+	models, err := svc.mapModelCatalogue([]Model{{ID: "original", InternalID: "internal", SupportsVision: true, ContextWindow: 12345, ThinkingConfig: map[string]any{"enable": true}}})
+	if err != nil || len(models) != 1 || models[0].ID != "friendly" || !models[0].SupportsVision || models[0].ThinkingConfig == nil || svc.modelLimits["friendly"] != 12345 {
+		t.Fatalf("metadata: %#v %v", models, err)
+	}
+	if got := svc.resolveInternalModelID("friendly"); got != "internal" {
+		t.Fatal(got)
+	}
+	if got := svc.publicModelName("fallback", "friendly"); got != "z-fallback" {
+		t.Fatal(got)
+	}
+	if _, err := svc.mapModelCatalogue([]Model{{ID: "friendly"}}); err == nil {
+		t.Fatal("alias collision accepted")
+	}
+}

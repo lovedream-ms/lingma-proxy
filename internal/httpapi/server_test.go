@@ -63,7 +63,7 @@ func TestVerifyDiscoveryUsesUpstreamModelMetadata(t *testing.T) {
 			}
 			for _, model := range models {
 				id := model[endpoint.id].(string)
-				vision := id == "future-vision"
+				vision := id == "Future Vision"
 				if model["supports_vision"] != vision || model["supports_text"] != true {
 					t.Fatalf("%s capability fields = %#v", id, model)
 				}
@@ -71,7 +71,7 @@ func TestVerifyDiscoveryUsesUpstreamModelMetadata(t *testing.T) {
 				if !ok || len(modalities) == 0 || modalities[0] != "text" || (len(modalities) == 2) != vision {
 					t.Fatalf("%s modalities = %#v", id, model["input_modalities"])
 				}
-				wantContext := map[string]float64{"kmodel": 32768, "future-vision": 200000, "future-text": 0}[id]
+				wantContext := map[string]float64{"Kimi-K2.6": 32768, "Future Vision": 200000, "Future Text": 0}[id]
 				contextKey := "context_window"
 				if endpoint.path == "/api/v1/models" {
 					contextKey = "max_context_length"
@@ -870,5 +870,89 @@ func TestNoneDoesNotEmitReasoning(t *testing.T) {
 	result := &service.ChatResult{ThoughtText: "unexpected upstream thought"}
 	if shouldEmitAnthropicThinking(req, result) || shouldEmitResponsesReasoning(req, result) || shouldEmitResponsesReasoning(req, nil) {
 		t.Fatal("disabled reasoning emitted")
+	}
+}
+
+func TestModelAliasesDiscoveryAndRequests(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Write([]byte(`{"chat":[{"key":"upstream-id","display_name":"Upstream","context_window":32768,"supports_vision":true,"enable":true},{"key":"untouched","display_name":"Other","enable":true}]}`))
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		// The remote transport stores the actual route in model_config.
+		encoded, _ := json.Marshal(body)
+		if !strings.Contains(string(encoded), "upstream-id") || strings.Contains(string(encoded), "public-name") {
+			t.Errorf("incorrect upstream route: %s", encoded)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer upstream.Close()
+	auth := filepath.Join(t.TempDir(), "auth.json")
+	if err := remote.SaveCredentialFile(remote.Credential{CosyKey: "test", EncryptUserInfo: "test", UserID: "test", MachineID: "test"}, auth); err != nil {
+		t.Fatal(err)
+	}
+	zero := 0
+	svc := service.New(service.Config{Backend: service.BackendRemote, RemoteBaseURL: upstream.URL, RemoteAuthFile: auth, Model: "public-name", ModelAliases: map[string]string{"public-name": "upstream-id", "second-name": "upstream-id", "missing": "absent"}, RemoteRetryCount: &zero})
+	defer svc.Close()
+	server := NewServer("", svc)
+	for _, path := range []string{"/models", "/v1/models", "/api/v1/models", "/api/tags"} {
+		rec := httptest.NewRecorder()
+		server.http.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "public-name") || !strings.Contains(rec.Body.String(), "second-name") || strings.Contains(rec.Body.String(), "upstream-id") || strings.Contains(rec.Body.String(), `"missing"`) {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	for _, stream := range []bool{false, true} {
+		for _, model := range []string{"public-name", "upstream-id", ""} {
+			body, _ := json.Marshal(map[string]any{"model": model, "stream": stream, "messages": []any{map[string]any{"role": "user", "content": "synthetic test"}}})
+			rec := httptest.NewRecorder()
+			server.http.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body))))
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"model":"public-name"`) {
+				t.Fatalf("stream=%v model=%s: %d %s", stream, model, rec.Code, rec.Body.String())
+			}
+			if !stream && strings.Contains(rec.Body.String(), "upstream-id") {
+				t.Fatalf("raw model leaked: %s", rec.Body.String())
+			}
+		}
+	}
+}
+
+func TestDefaultDisplayNameBeforeDiscovery(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Write([]byte(`{"chat":[{"key":"future-id","display_name":"Future Display","enable":true}]}`))
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		encoded, _ := json.Marshal(body)
+		if !strings.Contains(string(encoded), "future-id") || strings.Contains(string(encoded), "Future Display") {
+			t.Errorf("unexpected route: %s", encoded)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer upstream.Close()
+	auth := filepath.Join(t.TempDir(), "auth.json")
+	if err := remote.SaveCredentialFile(remote.Credential{CosyKey: "test", EncryptUserInfo: "test", UserID: "test", MachineID: "test"}, auth); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/chat/completions", "/v1/responses", "/v1/messages"} {
+		for _, stream := range []bool{false, true} {
+			svc := service.New(service.Config{Backend: service.BackendRemote, RemoteBaseURL: upstream.URL, RemoteAuthFile: auth, Model: "future-id"})
+			server := NewServer("", svc)
+			body, _ := json.Marshal(map[string]any{"model": "Future Display", "stream": stream, "max_tokens": 16, "input": "synthetic test", "messages": []any{map[string]any{"role": "user", "content": "synthetic test"}}})
+			rec := httptest.NewRecorder()
+			server.http.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body))))
+			svc.Close()
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"model":"Future Display"`) || strings.Contains(rec.Body.String(), "future-id") {
+				t.Fatalf("%s stream=%v: %d %s", path, stream, rec.Code, rec.Body.String())
+			}
+		}
 	}
 }

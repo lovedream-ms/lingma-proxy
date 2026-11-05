@@ -11,6 +11,36 @@ import (
 	"lingma-ipc-proxy/internal/toolemulation"
 )
 
+func TestKimiDefaultTemperatureAndExplicitOverride(t *testing.T) {
+	explicit := 0.7
+	for _, tc := range []struct {
+		model       string
+		temperature *float64
+		want        float64
+	}{
+		{"kmodel", nil, 1},
+		{"kmodel_latest", nil, 1},
+		{"qfmodel", nil, 0.1},
+		{"kmodel", &explicit, 0.7},
+	} {
+		body, err := New(Config{}).buildBody("temperature-test", ChatRequest{Model: tc.model, Prompt: "hello", Temperature: tc.temperature})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload struct {
+			Parameters struct {
+				Temperature float64 `json:"temperature"`
+			} `json:"parameters"`
+		}
+		if err := json.Unmarshal([]byte(body), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Parameters.Temperature != tc.want {
+			t.Fatalf("model=%s temperature=%v want=%v", tc.model, payload.Parameters.Temperature, tc.want)
+		}
+	}
+}
+
 func TestNewKeepsZeroTimeoutUnlimited(t *testing.T) {
 	client := New(Config{Timeout: 0})
 	if client.client.Timeout != 0 {

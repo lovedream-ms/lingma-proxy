@@ -70,9 +70,7 @@ func (s *Service) Diagnose(ctx context.Context, generate bool) []Diagnostic {
 	}
 	found := false
 	selected := s.DefaultModel()
-	if target := s.cfg.ModelAliases[selected]; target != "" {
-		selected = target
-	}
+	selected = s.publicModelName(selected, selected)
 	for _, model := range models {
 		if model.ID == selected || strings.EqualFold(model.Name, selected) {
 			found = true

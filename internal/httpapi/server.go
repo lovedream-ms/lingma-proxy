@@ -251,9 +251,7 @@ func (s *Server) applyDefaultModel(req *service.ChatRequest) {
 	if strings.TrimSpace(req.Model) == "" {
 		req.Model = s.svc.DefaultModel()
 	}
-	if target := s.svc.RuntimeConfig().ModelAliases[req.Model]; target != "" {
-		req.Model = target
-	}
+	req.Model = s.svc.PublicModelName(req.Model)
 }
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
@@ -670,6 +668,7 @@ func (s *Server) handleModelProps(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	if models, err := s.svc.ListModels(ctx); err == nil {
+		model = s.svc.PublicModelName(model)
 		for _, candidate := range models {
 			if strings.EqualFold(model, candidate.ID) || strings.EqualFold(model, candidate.Name) || strings.EqualFold(model, candidate.InternalID) {
 				contextWindow = candidate.ContextWindow
@@ -760,6 +759,7 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.applyDefaultModel(&normalized)
+	normalized.Model = s.svc.PreparePublicModel(r.Context(), normalized.Model)
 
 	if req.Stream {
 		s.handleAnthropicStream(w, r, normalized)
@@ -831,6 +831,7 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.applyDefaultModel(&normalized)
+	normalized.Model = s.svc.PreparePublicModel(r.Context(), normalized.Model)
 
 	if req.Stream {
 		s.handleOpenAIStream(w, r, normalized)
@@ -878,6 +879,7 @@ func (s *Server) handleOpenAIResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyDefaultModel(&normalized)
+	normalized.Model = s.svc.PreparePublicModel(r.Context(), normalized.Model)
 
 	if req.Stream {
 		s.handleOpenAIResponsesStream(w, r, normalized)
