@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"lingma-ipc-proxy/internal/utils"
 )
 
 type Credential struct {
@@ -235,7 +237,7 @@ func loadCredentialFile(path string) (Credential, error) {
 		EncryptUserInfo: stored.Auth.EncryptUserInfo,
 		UserID:          stored.Auth.UserID,
 		MachineID:       stored.Auth.MachineID,
-		Source:          valueOr(stored.Source, path),
+		Source:          utils.ValueOr(stored.Source, path),
 		TokenExpireTime: parseExpire(stored.TokenExpireTime),
 		Desktop:         stored.Auth.Desktop,
 	}

@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"lingma-ipc-proxy/internal/utils"
 )
 
 // This is the public login-envelope key shipped by the official client.
@@ -184,7 +186,7 @@ func encryptDesktopUserWithKey(user desktopUser, public *rsa.PublicKey) (string,
 		return "", "", fmt.Errorf("encrypt desktop authentication key: %w", err)
 	}
 	payload := map[string]any{
-		"name": user.Name, "aid": valueOr(user.AccountID, user.ID), "uid": user.ID, "yx_uid": user.YxUID, "organization_id": user.OrgID, "organization_name": user.OrgName,
+		"name": user.Name, "aid": utils.ValueOr(user.AccountID, user.ID), "uid": user.ID, "yx_uid": user.YxUID, "organization_id": user.OrgID, "organization_name": user.OrgName,
 		"staffId": "", "avatar_url": "", "security_oauth_token": user.Token, "refresh_token": user.RefreshToken, "expire_time": 0, "key": "", "encrypt_user_info": "",
 		"user_source_channel": "", "account_source": "qodercn_2_0", "login_method": "2.0", "user_type": user.UserType, "data_policy_agreed": user.PrivacyPolicyAgreed,
 		"email": "", "is_data_policy_modifiable": false, "is_quota_exceeded": false, "organization_tags": nil,

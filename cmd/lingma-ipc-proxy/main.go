@@ -22,6 +22,7 @@ import (
 	"lingma-ipc-proxy/internal/lingmaipc"
 	"lingma-ipc-proxy/internal/remote"
 	"lingma-ipc-proxy/internal/service"
+	"lingma-ipc-proxy/internal/utils"
 )
 
 var utilityOptions struct {
@@ -167,7 +168,7 @@ func loadConfig() (service.Config, string) {
 	exportServerBundle := flag.String("export-server-bundle", "", "Export a server deployment zip containing credentials.json, config, and docker-compose.yml, then exit")
 	remoteAuthPick := flag.String("remote-auth-pick", "auto", "Remote login cache pick policy for export: auto, newest, or longest")
 	sessionMode := flag.String("session-mode", string(cfg.SessionMode), "Session mode: auto, fresh, reuse")
-	config := flag.String("config", valueOr(configPath, filepath.Join(currentDir(), "lingma-proxy.json")), "Path to JSON config file")
+	config := flag.String("config", utils.ValueOr(configPath, filepath.Join(currentDir(), "lingma-proxy.json")), "Path to JSON config file")
 	autoStartOnBoot := flag.Bool("auto-start-on-boot", cfg.AutoStartOnBoot, "Enable auto-start on system boot")
 	flag.Parse()
 	cfg.MaxConcurrentRequests = *maxConcurrent
@@ -223,7 +224,7 @@ func handleUtilityCommands(cfg service.Config) bool {
 	if utilityOptions.exportRemoteAuth == "" && utilityOptions.exportServerBundle == "" {
 		return false
 	}
-	policy := remote.CredentialPickPolicy(strings.ToLower(valueOr(utilityOptions.remoteAuthPick, string(remote.CredentialPickAuto))))
+	policy := remote.CredentialPickPolicy(strings.ToLower(utils.ValueOr(utilityOptions.remoteAuthPick, string(remote.CredentialPickAuto))))
 	switch policy {
 	case remote.CredentialPickAuto, remote.CredentialPickNewest, remote.CredentialPickLongest:
 	default:
@@ -532,13 +533,6 @@ func currentDir() string {
 		return wd
 	}
 	return "."
-}
-
-func valueOr(value string, fallback string) string {
-	if strings.TrimSpace(value) != "" {
-		return strings.TrimSpace(value)
-	}
-	return fallback
 }
 
 func defaultShellType() string {

@@ -94,6 +94,29 @@ func (te *TokenEstimator) isWideRuneOptimized(r rune) bool {
 	}
 }
 
+// EstimateTokens is the package-level form of TokenEstimator.EstimateTokens.
+// It is the single source of truth for token estimation across the proxy:
+// every package must call this instead of carrying a local copy.
+func EstimateTokens(text string) int {
+	return (&TokenEstimator{}).EstimateTokens(text)
+}
+
+// EstimateTokensOrZero is the package-level form of
+// TokenEstimator.EstimateTokensOrZero: empty text reports zero tokens.
+func EstimateTokensOrZero(text string) int {
+	return (&TokenEstimator{}).EstimateTokensOrZero(text)
+}
+
+// ValueOr returns the trimmed value when it is not blank, otherwise fallback.
+// Shared by cmd, httpapi, lingmaipc, remote and service so option defaults
+// behave identically everywhere.
+func ValueOr(value string, fallback string) string {
+	if trimmed := strings.TrimSpace(value); trimmed != "" {
+		return trimmed
+	}
+	return fallback
+}
+
 // max is a helper function to return the maximum of two integers
 func max(a, b int) int {
 	if a > b {

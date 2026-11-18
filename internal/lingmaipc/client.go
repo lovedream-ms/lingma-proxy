@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"lingma-ipc-proxy/internal/utils"
 )
 
 const (
@@ -99,8 +101,8 @@ func CreateRequestID(prefix string) string {
 
 func CreateMeta(opts MetaOptions) map[string]any {
 	meta := map[string]any{
-		MetaRequestID:  valueOr(opts.RequestID, CreateRequestID("ipc")),
-		MetaShellType:  valueOr(opts.ShellType, DefaultShellType()),
+		MetaRequestID:  utils.ValueOr(opts.RequestID, CreateRequestID("ipc")),
+		MetaShellType:  utils.ValueOr(opts.ShellType, DefaultShellType()),
 		MetaEnabledMCP: emptySliceIfNil(opts.EnabledMCP),
 	}
 	if strings.TrimSpace(opts.Mode) != "" {
@@ -333,13 +335,6 @@ func (c *Client) closeError() error {
 		return v.(error)
 	}
 	return io.EOF
-}
-
-func valueOr(value string, fallback string) string {
-	if strings.TrimSpace(value) != "" {
-		return strings.TrimSpace(value)
-	}
-	return fallback
 }
 
 func emptySliceIfNil(v []any) []any {
