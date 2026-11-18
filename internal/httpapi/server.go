@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"lingma-ipc-proxy/internal/metrics"
 	"lingma-ipc-proxy/internal/observe"
 	"lingma-ipc-proxy/internal/service"
 )
@@ -29,6 +30,8 @@ type Server struct {
 	// AppLogs returns persisted desktop application logs. It is optional because
 	// the CLI server does not have a desktop app state file.
 	AppLogs func(limit int, source string) []DebugAppLogRecord
+	// metrics accumulates cumulative operational counters for /metrics.
+	metrics *metrics.Registry
 }
 
 type anthropicRequest struct {
@@ -159,9 +162,10 @@ type DebugAppLogRecord struct {
 
 func NewServer(addr string, svc *service.Service) *Server {
 	s := &Server{
-		svc:    svc,
-		active: make(map[string]*observe.Trace),
-		sem:    make(chan struct{}, svc.MaxConcurrentRequests()),
+		svc:     svc,
+		active:  make(map[string]*observe.Trace),
+		sem:     make(chan struct{}, svc.MaxConcurrentRequests()),
+		metrics: metrics.NewRegistry(),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleRoot)
@@ -191,6 +195,7 @@ func NewServer(addr string, svc *service.Service) *Server {
 	mux.HandleFunc("/api/v1/chat/completions", s.handleOpenAIChatCompletions)
 	mux.HandleFunc("/v1/responses", s.handleOpenAIResponses)
 	mux.HandleFunc("/api/v1/responses", s.handleOpenAIResponses)
+	mux.HandleFunc("/metrics", s.handleMetrics)
 
 	s.http = &http.Server{
 		Addr:              addr,

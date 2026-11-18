@@ -122,6 +122,7 @@ func (s *Server) withRecorder(next http.Handler) http.Handler {
 		s.records = append(s.records, record)
 		s.pruneRecordsLocked()
 		s.recMu.Unlock()
+		s.observeMetrics(record, duration)
 		if s.OnRecord != nil {
 			s.OnRecord(record)
 		}
@@ -139,7 +140,7 @@ func (s *Server) withRecorder(next http.Handler) http.Handler {
 
 func isDebugInspectionPath(path string) bool {
 	switch path {
-	case "/debug/activity", "/debug/diagnostics", "/debug/requests", "/debug/logs", "/api/requests", "/api/logs", "/debug/access-logs", "/api/access-logs", "/debug/app-logs", "/api/app-logs":
+	case "/debug/activity", "/debug/diagnostics", "/debug/requests", "/debug/logs", "/api/requests", "/api/logs", "/debug/access-logs", "/api/access-logs", "/debug/app-logs", "/api/app-logs", "/metrics":
 		return true
 	default:
 		return false
