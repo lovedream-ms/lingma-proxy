@@ -117,6 +117,10 @@
 
 ## Unreleased (target: v1.7.0)
 
+- 新增 `GET /metrics`：自实现的 Prometheus 文本 exposition（0.0.4）与 `?format=json` 快照，覆盖请求计数、延迟/排队/首字分位、Token（含估算占比）、上游尝试结果、在途并发与运行时指标；复用调试端点的 `admin_key` / 本机回环访问控制，抓取本身不写入调试历史也不计入自身指标。
+- 桌面仪表盘新增「运行统计」卡片：今日请求与协议分布、成功率、首字与排队分位、Token 消耗与估算占比、每小时 Token 柱状、模型分布、上游尝试结果，数据源与 `/metrics?format=json` 同源，不受日志 7 天淘汰影响。
+- 指标口径与卡片字段说明见 [docs/usage-reporting.md](docs/usage-reporting.md) 的「运行指标与统计口径」。
+
 ## v1.7.0 - 2026-11-05
 
 - Use upstream display names as public model IDs by default. Support explicit public-name-to-upstream-ID mappings in Settings; keep raw IDs accepted for existing clients.

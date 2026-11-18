@@ -110,3 +110,20 @@ Qwen 的 `minimal`、`medium`、`high` 可以被接受，但补测仍未确认�
 - 代理没有额外实现对不支持模型的档位仿真；“请求成功”不等于“档位生效”，向客户端承诺名单以本矩阵为准。
 
 原生支持性依据：[Kimi 官方参数表](https://platform.kimi.com/docs/api/models-overview)、[MiniMax 官方参数说明](https://platform.minimax.io/docs/api-reference/text-openai-api)。这些规格描述模型原生能力。
+
+## 运行指标与统计口径
+
+`GET /metrics` 是运行统计的唯一数据源，桌面「运行统计」卡片读取它的 `?format=json` 快照，Prometheus 抓取使用同一份进程内注册表，因此两者不会出现两套数字。
+
+| 卡片字段 | 来源 | 口径说明 |
+| --- | --- | --- |
+| 今日请求 | `today.requests` + `today.protocols` | 按本地日期切分的小时桶累加；协议维度为 `anthropic` / `openai_chat` / `openai_responses` |
+| 成功率 | `today.success` / `today.requests` | 与桌面请求历史一致：2xx 且诊断状态不是 `error` 记为成功；`today.failed` 为其补数 |
+| 首字延迟 P50 / P95 | `latency.ttftP50` / `ttftP95` | 来自 `time_to_first_token_seconds` 直方图的线性插值，仅流式请求参与统计；无样本时显示 `—` |
+| 排队 P95 与并发 | `latency.queueP95`、`concurrency` | 排队时长取自获取并发信号量的等待；`inflight` 为抓取时刻在途请求按阶段分布 |
+| Token 消耗 | `totals.tokensIn` / `tokensOut` / `estimatedShare` | `estimatedShare` 是本地估算 token 占总 token 的比例，上游返回 usage 的部分记为 `estimated="false"` |
+| 每小时 Token | `hourly[]` | 保留最近 48 个小时桶，卡片展示最后 24 个；输入为柱体、输出为底部高亮段 |
+| 模型分布 | `models[]` | 按请求数排序，取前 4 个；分母是这些模型自身的请求合计 |
+| 上游尝试结果 | `upstream.counts` | 逐个上游尝试分类：`success` 首次被接受、`retry` 修复重试被接受、`fallback` 被拒后仍有后续尝试、`rate_limited` 命中 429、`failed` 最后一次尝试被拒 |
+
+`upstream_results_total` 统计的是上游尝试次数，`today.requests` 统计的是客户端请求次数，一次请求可能包含多次上游尝试，因此两个总数不相等是预期行为。IPC 后端不记录上游尝试，所以纯 IPC 部署下「上游尝试结果」会保持为 0，而 Token 一律计入 `estimated="true"`。

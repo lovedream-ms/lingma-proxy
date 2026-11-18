@@ -176,6 +176,7 @@ Feishu Bridge 功能位于 `feat/feishu-bridge-go` 分支上，不包含在正�
 | 调试请求 | `GET /debug/requests` | 最近 HTTP 请求检查记录 |
 | 调试日志 | `GET /debug/access-logs`, `GET /debug/logs` | 最近 HTTP 访问日志行（`/debug/logs` 保留为兼容性别名） |
 | 调试别名 | `GET /api/requests`, `GET /api/access-logs`, `GET /api/logs` | 请求/访问日志检查的别名 |
+| 运行指标 | `GET /metrics` | Prometheus 文本；`?format=json` 返回桌面「运行统计」卡片快照 |
 | LM Studio / Ollama 发现 | `GET /api/v1/models`, `GET /api/tags`, `GET /props` | 支持 |
 | OpenAI Chat Completions | `POST /v1/chat/completions` | 流式和非流式 |
 | OpenAI Chat 别名 | `POST /api/v1/chat/completions` | 支持 |
@@ -597,6 +598,25 @@ curl 'http://127.0.0.1:8095/debug/access-logs?limit=20'
 服务器在内存中保留最近 200 条 HTTP 记录。图像负载和大型 base64 字符串在记录前被脱敏，非常大的体被截断以保持桌面 UI 响应。
 
 这些调试端点旨在用于本地开发和客户端适配器故障排除。它们应该只在可信的 localhost 网络上暴露。
+
+## 运行指标
+
+`GET /metrics` 输出进程内累计的运行指标，默认是 Prometheus 文本 exposition 0.0.4，加 `?format=json` 返回桌面「运行统计」卡片使用的快照。它与 `/debug/requests` 共用同一套访问控制：配置了 `admin_key` 时必须带 `Authorization: Bearer <admin_key>`，否则只允许已认证的本机回环访问。抓取本身不会被记入调试历史，也不会推进 `/metrics` 里的请求计数。
+
+```bash
+curl -H 'Authorization: Bearer <admin_key>' http://127.0.0.1:8095/metrics
+curl -H 'Authorization: Bearer <admin_key>' 'http://127.0.0.1:8095/metrics?format=json'
+```
+
+指标家族以 `lingma_proxy_` 为前缀：`requests_total{protocol,method,status}`、`request_duration_seconds{protocol}`、`queue_wait_seconds{protocol}`、`time_to_first_token_seconds{protocol}`、`tokens_total{model,direction,estimated}`、`upstream_attempts_total{model,outcome}`、`upstream_results_total{result}`、`errors_total{code}`、`llm_requests_total{protocol,model,outcome}`、`inflight_requests{phase}`、`semaphore_capacity`、`build_info{version,backend}` 以及 `runtime_goroutines` / `runtime_heap_alloc_bytes` / `runtime_uptime_seconds`。`protocol` 只取 `anthropic`、`openai_chat`、`openai_responses`、`other` 四个枚举值，标签里不会出现请求 ID、会话 ID 或客户端地址，因此基数可控。
+
+语义要点：
+
+- 计数器是进程累计值，重启归零；跨重启的趋势请用 Prometheus 的 `rate()` / `increase()` 拼接，而不是把两次抓取相加。
+- 指标独立于 16 MiB / 7 天的调试日志环形缓冲，日志被淘汰后 `/metrics` 仍然能回答总量与分位延迟。
+- `tokens_total` 的 `estimated="true"` 表示该请求的 token 来自本地估算而非上游 usage；估算占比同时出现在 JSON 快照的 `totals.estimatedShare`。
+- 流式响应在返回响应头后客户端断开时，状态码仍记为 200，与 `/debug/requests` 的口径一致。
+- `inflight_requests` 与 `semaphore_capacity` 在抓取时刻遍历在途请求计算，不额外增加请求路径上的锁竞争。
 
 ## 本地桌面构建
 
