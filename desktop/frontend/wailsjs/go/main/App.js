@@ -54,6 +54,10 @@ export function GetLogSummaries() {
   return window['go']['main']['App']['GetLogSummaries']();
 }
 
+export function GetMetricsSnapshot() {
+  return window['go']['main']['App']['GetMetricsSnapshot']();
+}
+
 export function GetModels() {
   return window['go']['main']['App']['GetModels']();
 }

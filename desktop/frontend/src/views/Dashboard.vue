@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { GetModels, GetConfig, GetRequestSummaries, GetStatus, GetTokenStats, RefreshModels, StartProxy, StopProxy } from '../../wailsjs/go/main/App.js'
+import { GetMetricsSnapshot, GetModels, GetConfig, GetRequestSummaries, GetStatus, GetTokenStats, RefreshModels, StartProxy, StopProxy } from '../../wailsjs/go/main/App.js'
 import { ClipboardSetText } from '../../wailsjs/runtime'
 import { modelIcon } from '../modelIcons'
 
@@ -21,6 +21,7 @@ const config = ref({})
 const proxyLoading = ref(false)
 const modelsLoading = ref(false)
 const activeHealthStat = ref('')
+const metrics = ref({})
 const now = ref(Date.now())
 let interval = null
 let clockInterval = null
@@ -86,6 +87,67 @@ const successRate = computed(() => {
   return `${Math.round((Number(tokenStats.value.successRequests || 0) / total) * 100)}%`
 })
 
+// 运行统计卡片读取 /metrics 快照：进程内累计，与日志 7 天淘汰无关。
+const metricsToday = computed(() => metrics.value.today || {})
+const metricsTotals = computed(() => metrics.value.totals || {})
+const metricsLatency = computed(() => metrics.value.latency || {})
+const metricsConcurrency = computed(() => metrics.value.concurrency || {})
+const metricsUpstream = computed(() => metrics.value.upstream || {})
+const metricsUpstreamCounts = computed(() => metricsUpstream.value.counts || {})
+const metricsTodayRate = computed(() => {
+  const total = Number(metricsToday.value.requests || 0)
+  if (!total) return '—'
+  return `${(Number(metricsToday.value.success || 0) / total * 100).toFixed(1)}%`
+})
+const metricsProtocolLine = computed(() => {
+  const protocols = metricsToday.value.protocols || {}
+  const parts = ['anthropic', 'openai_chat', 'openai_responses']
+    .filter((key) => Number(protocols[key] || 0) > 0)
+    .map((key) => `${protocolShortName(key)} ${protocols[key]}`)
+  return parts.length ? parts.join(' · ') : '暂无请求'
+})
+const metricsUptime = computed(() => formatUptime(Number(metrics.value.uptimeSeconds || 0)))
+const metricsEstimatedLine = computed(() => {
+  const share = Number(metricsTotals.value.estimatedShare || 0)
+  return `估算口径 ${Math.round(share * 100)}%`
+})
+const metricsInflightTotal = computed(() => {
+  const inflight = metricsConcurrency.value.inflight || {}
+  return Number(inflight.queued || 0) + Number(inflight.upstream || 0) + Number(inflight.generating || 0)
+})
+const metricsChip = computed(() => {
+  const failed = Number(metricsToday.value.failed || 0)
+  const rate = Number(metricsToday.value.requests || 0) ? Number(metricsToday.value.success || 0) / Number(metricsToday.value.requests || 0) : 1
+  if (!isRunning.value) return { label: 'Idle', tone: 'warn' }
+  if (failed === 0) return { label: 'Healthy', tone: 'ok' }
+  if (rate >= 0.9) return { label: 'Degraded', tone: 'warn' }
+  return { label: 'Failing', tone: 'err' }
+})
+const metricsHourly = computed(() => {
+  const buckets = Array.isArray(metrics.value.hourly) ? metrics.value.hourly.slice(-24) : []
+  const max = Math.max(1, ...buckets.map((bucket) => Number(bucket.input || 0) + Number(bucket.output || 0)))
+  return buckets.map((bucket) => {
+    const total = Number(bucket.input || 0) + Number(bucket.output || 0)
+    return {
+      label: bucket.label,
+      input: Number(bucket.input || 0),
+      output: Number(bucket.output || 0),
+      height: total > 0 ? Math.max(8, Math.round((total / max) * 100)) : 3,
+      outputShare: total > 0 ? (Number(bucket.output || 0) / total) * 100 : 0,
+      title: `${bucket.label} 输入 ${formatTokenAxis(bucket.input)}K · 输出 ${formatTokenAxis(bucket.output)}K`,
+    }
+  })
+})
+const metricsModels = computed(() => {
+  const rows = Array.isArray(metrics.value.models) ? metrics.value.models.slice(0, 4) : []
+  const total = rows.reduce((sum, row) => sum + Number(row.requests || 0), 0)
+  return rows.map((row) => ({
+    model: row.model,
+    requests: Number(row.requests || 0),
+    share: total > 0 ? Math.round((Number(row.requests || 0) / total) * 100) : 0,
+  }))
+})
+
 function parseDurationMs(duration) {
   const text = String(duration || '').trim()
   if (!text) return 0
@@ -119,11 +181,50 @@ function formatNumber(value) {
   return n.toLocaleString('zh-CN')
 }
 
+function formatTokenAxis(value) {
+  const thousands = Number(value || 0) / 1000
+  if (thousands >= 100) return String(Math.round(thousands))
+  if (thousands >= 10) return thousands.toFixed(0)
+  return thousands.toFixed(1)
+}
+
+function formatUptime(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds || 0)))
+  if (total < 60) return `${total}s`
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24)
+    return `${days}d${hours % 24}h`
+  }
+  return `${hours}h${String(minutes).padStart(2, '0')}m`
+}
+
+function formatSeconds(value) {
+  const seconds = Number(value || 0)
+  if (!Number.isFinite(seconds) || seconds <= 0) return '—'
+  if (seconds < 10) return `${seconds.toFixed(1)}s`
+  return `${Math.round(seconds)}s`
+}
+
+function protocolShortName(key) {
+  if (key === 'openai_chat') return 'openai'
+  if (key === 'openai_responses') return 'responses'
+  return key
+}
+
 async function refresh(light = false) {
   try {
     const nextStatus = await GetStatus()
     status.value = nextStatus
     emit('status', nextStatus)
+    if (nextStatus.running) {
+      // In-process snapshot: cheap enough for the light refresh path.
+      metrics.value = await GetMetricsSnapshot()
+    } else {
+      // Drop the previous process' counters so the card cannot show stale totals.
+      metrics.value = {}
+    }
     if (!light) {
       requests.value = await GetRequestSummaries()
       tokenStats.value = await GetTokenStats()
@@ -401,6 +502,76 @@ onUnmounted(() => {
         <div class="usage-foot">
           <span>累计请求 {{ formatNumber(tokenStats.totalRequests) }} 次</span>
           <span v-if="tokenStats.lastModel">最近模型 {{ tokenStats.lastModel }}</span>
+        </div>
+      </div>
+
+      <div class="glass-panel area-stats">
+        <div class="panel-header">
+          <div>
+            <h2>运行统计</h2>
+            <p>自启动累计 {{ metricsUptime }} · 不受日志 7 天淘汰影响</p>
+          </div>
+          <span class="status-chip" :class="metricsChip.tone">{{ metricsChip.label }}</span>
+        </div>
+        <div class="stats-kpis">
+          <div>
+            <label>今日请求</label>
+            <strong>{{ formatNumber(metricsToday.requests || 0) }}</strong>
+            <span>{{ metricsProtocolLine }}</span>
+          </div>
+          <div>
+            <label>成功率</label>
+            <strong>{{ metricsTodayRate }}</strong>
+            <span>失败 {{ metricsToday.failed || 0 }} · 超时 {{ metricsToday.timeout || 0 }}</span>
+          </div>
+          <div>
+            <label>首字延迟 P50 / P95</label>
+            <strong>{{ formatSeconds(metricsLatency.ttftP50) }} / {{ formatSeconds(metricsLatency.ttftP95) }}</strong>
+            <span>排队 P95 {{ formatSeconds(metricsLatency.queueP95) }} · 并发 {{ metricsInflightTotal }}/{{ metricsConcurrency.capacity || 0 }}</span>
+          </div>
+          <div>
+            <label>Token 消耗</label>
+            <strong>{{ formatNumber((metricsTotals.tokensIn || 0) + (metricsTotals.tokensOut || 0)) }}</strong>
+            <span>输入 {{ formatNumber(metricsTotals.tokensIn || 0) }} · 输出 {{ formatNumber(metricsTotals.tokensOut || 0) }} · {{ metricsEstimatedLine }}</span>
+          </div>
+        </div>
+        <div class="stats-body">
+          <div class="stats-chart">
+            <label>每小时 Token（K）</label>
+            <div class="stats-bars" aria-label="每小时 Token 柱状图">
+              <div v-for="(bucket, index) in metricsHourly" :key="index" class="stats-bar-slot" :title="bucket.title">
+                <span class="stats-bar" :style="{ height: bucket.height + '%' }">
+                  <span class="stats-bar-output" :style="{ height: bucket.outputShare + '%' }"></span>
+                </span>
+                <em>{{ bucket.label }}</em>
+              </div>
+              <span v-if="metricsHourly.length === 0" class="chart-empty">暂无数据</span>
+            </div>
+          </div>
+          <div class="stats-side">
+            <div class="stats-block">
+              <label>模型分布（按请求数）</label>
+              <div v-for="row in metricsModels" :key="row.model" class="stats-dist-row">
+                <span class="stats-dist-name" :title="row.model">{{ row.model }}</span>
+                <span class="stats-dist-track"><i :style="{ width: row.share + '%' }"></i></span>
+                <strong>{{ row.share }}%</strong>
+              </div>
+              <p v-if="metricsModels.length === 0" class="stats-empty">暂无请求</p>
+            </div>
+            <div class="stats-block">
+              <label>上游尝试结果（共 {{ metricsUpstream.total || 0 }} 次）</label>
+              <div class="stats-upstream">
+                <span>成功 <strong>{{ metricsUpstreamCounts.success || 0 }}</strong></span>
+                <span>重试 <strong>{{ metricsUpstreamCounts.retry || 0 }}</strong></span>
+                <span>降级 <strong>{{ metricsUpstreamCounts.fallback || 0 }}</strong></span>
+                <span>限流 429 <strong>{{ metricsUpstreamCounts.rate_limited || 0 }}</strong></span>
+                <span>失败 <strong>{{ metricsUpstreamCounts.failed || 0 }}</strong></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="usage-foot">
+          <span>数据源：GET /metrics?format=json（与 Prometheus 文本同源，重启归零由 rate / increase 语义拼接）</span>
         </div>
       </div>
 

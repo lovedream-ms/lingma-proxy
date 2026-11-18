@@ -30,6 +30,8 @@ export function GetLogDetail(arg1:string):Promise<main.AppLog>;
 
 export function GetLogSummaries():Promise<Array<main.AppLog>>;
 
+export function GetMetricsSnapshot():Promise<Record<string, any>>;
+
 export function GetModels():Promise<Array<main.ModelInfo>>;
 
 export function GetRequestDetail(arg1:string):Promise<main.RequestRecord>;

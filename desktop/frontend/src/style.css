@@ -749,10 +749,11 @@ button {
   display: grid;
   align-items: stretch;
   grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr) minmax(300px, 0.95fr);
-  grid-template-rows: 280px auto;
+  grid-template-rows: 280px auto auto;
   grid-template-areas:
     'health models config'
-    'requests requests usage';
+    'stats stats usage'
+    'requests requests requests';
   gap: 12px;
 }
 
@@ -826,6 +827,185 @@ button {
   color: var(--muted);
   font-size: 12px;
 }
+
+.area-stats {
+  grid-area: stats;
+  min-width: 0;
+}
+
+.stats-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.stats-kpis div {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.stats-kpis label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 680;
+}
+
+.stats-kpis strong {
+  display: block;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-kpis span {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.stats-chart,
+.stats-side {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.stats-chart > label,
+.stats-block > label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 680;
+}
+
+.stats-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 116px;
+}
+
+.stats-bar-slot {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  height: 100%;
+  gap: 4px;
+}
+
+.stats-bar {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 3px;
+  overflow: hidden;
+  border-radius: 4px 4px 2px 2px;
+  background: linear-gradient(180deg, #5b8def, #2563eb);
+}
+
+.stats-bar-output {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  min-height: 0;
+  background: rgba(183, 121, 31, 0.85);
+}
+
+.stats-bar-slot em {
+  color: var(--muted);
+  font-size: 9px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.stats-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stats-dist-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr) 34px;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11px;
+}
+
+.stats-dist-name {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-dist-track {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.stats-dist-track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5b8def, #2563eb);
+}
+
+.stats-dist-row strong {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+}
+
+.stats-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.stats-upstream {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.stats-upstream strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
 
 .config-summary {
   display: grid;
@@ -2674,8 +2854,17 @@ button:disabled {
     grid-template-areas:
       'health models'
       'config config'
+      'stats stats'
       'usage usage'
       'requests requests';
+  }
+
+  .stats-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stats-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .status-strip {
@@ -2825,8 +3014,21 @@ button:disabled {
       'health'
       'models'
       'config'
+      'stats'
       'usage'
       'requests';
+  }
+
+  .stats-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stats-bars {
+    height: 96px;
+  }
+
+  .stats-bar-slot em {
+    display: none;
   }
 
   .status-strip {
