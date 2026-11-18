@@ -1,6 +1,6 @@
 # Usage 与工具调用修复
 
-本地修复基于上游 v1.6.12；构建、版本、安装和桌面操作统一见 [README](../README.md)。本文保留协议行为与验证要点，不再维护第二套构建说明。
+本地修复基于上游 v1.6.12；构建、版本、安装和桌面操作统一见 [README](../README.zh-CN.md)。本文保留协议行为与验证要点，不再维护第二套构建说明。
 
 ## Usage 行为
 
@@ -76,3 +76,37 @@ curl -N http://127.0.0.1:8096/v1/chat/completions \
 - SSE 封套 `statusCodeValue: 429` 属于已解析的上游错误，不是 JSON 解析失败。错误的 JSON 字符串 `details` 会递归提取内层原因，HTTP 与 SSE 简单/多值 `Retry-After` 均参与等待。明确配额不足不自动重试，普通临时限流有限退避；开始输出后不重放。非流式保留 429 和等待头；流式已开始时在错误帧提供 `status`、`code`、`retry_after_seconds`，保留真实配额错误代码，但不添加本地 `retryable: false` 禁用标记。
 
 - 不缓存配额失败，不设置固定请求间隔或上游串行锁；429/配额错误可按现有配置尝试其他模型，回退前遵守上游明确的等待指令。默认4并发，用户可通过README所述环境变量调整。
+
+## 思考强度（reasoning effort）参数行为与验证结论（2026-10-26）
+
+以下结论自原 `docs/reasoning-effort-test-2026-10-26.md` 测试记录折叠而来；原始逐次记录位于未跟踪的缓存目录 `cache/verification/effort-20261026`、`effort-current-20261026`、`effort-document-study-20261026`、`effort-qwen-gears-20261026`、`effort-token-study-20261026`。
+
+### 测试方法
+
+- 固定虚构系统资料题目：编写《离线更新与回滚方案》，正文目标 1600–2000 个非空字符，包含八个固定章节、模式对比表和八个验收用例；方案需保护旧版本、配置与数据，核算磁盘空间，并识别“冷启动 35–50 秒”与“中断不超过 30 秒”的冲突。
+- 相同题目、资料与无历史消息的请求，温度 0；不假定所有厂商都会实际执行该温度。
+- 四个路由完成 32 次文档对照，并对 Qwen 的缺失档位补测 8 次，使 minimal/low/medium/high/xhigh 各有三次完整样本。
+- 分别比较思考 tokens、思考长度与正文长度；超时样本不补填 token 数，也不从比较中隐去。
+- 结合官方模型规格判断原生参数支持性；输出长度有波动，不能仅凭某次更长或更短就认定参数有效或无效。
+
+### 已验证档位矩阵（2026-10-26 企业网关与目录型号）
+
+| 模型 | 当前应提供的已验证档位 | 直接结论 |
+| --- | --- | --- |
+| Qwen3.6-Plus | **`low`、`xhigh`** | 两档已重复观察到可区分的思考用量，可作为当前可用配置。 |
+| Kimi-K2.6 | **不提供 effort 档位** | 官方明确不支持 `reasoning_effort`；原生思考开关是另一个参数，不是强度分档。 |
+| MiniMax-M2.7 | **不提供 effort 档位** | 官方明确 `reasoning_effort` 仅对 M3.1-Flash 生效，不能给 M2.7 承诺该功能。 |
+| Auto | **不提供固定 effort 档位** | 自动路由不是固定模型，当前目录未给出固定档位契约，不能保证选择生效。 |
+
+当前可用白名单：Qwen3.6-Plus 使用 `low`、`xhigh`；Kimi-K2.6、MiniMax-M2.7 不支持原生 effort 分档，Auto 不提供固定档位保证。
+
+Qwen 的 `minimal`、`medium`、`high` 可以被接受，但补测仍未确认它们是可独立依赖的强度档位，**暂不列入已验证名单，不等同于已经证明无效**。`max` 被当前上游拒绝；`none` 未实现关闭思考，不应作为关闭开关提供。
+
+### 参数处理最终行为
+
+- 代理将非空 effort 值透传给 Remote API（`parameters.reasoning_effort` 与 `enable_thinking`），不再简化为布尔；请求缺省时保留上游默认。
+- 入口覆盖 OpenAI Chat `reasoning_effort`、Responses `reasoning.effort` 与 Anthropic `output_config.effort`；无效 effort 值在调用上游前拒绝。
+- 模型发现与 `/v1/models` 保留每模型 `thinking_config`，客户端可查询实际档位，而不是假设所有模型支持全部档位。
+- 代理没有额外实现对不支持模型的档位仿真；“请求成功”不等于“档位生效”，向客户端承诺名单以本矩阵为准。
+
+原生支持性依据：[Kimi 官方参数表](https://platform.kimi.com/docs/api/models-overview)、[MiniMax 官方参数说明](https://platform.minimax.io/docs/api-reference/text-openai-api)。这些规格描述模型原生能力。

@@ -9,13 +9,21 @@ lingma-ipc-proxy — Lingma IDE Plugin API 适配层，提供 OpenAI/Anthropic �
 ## 命令
 
 ```bash
-cd /Users/tiancheng/OpenSources/lingma-ipc-proxy
-gofmt -w .                          # 格式化
-go build -o lingma-ipc-proxy ./cmd/lingma-ipc-proxy  # 编译
-./lingma-ipc-proxy                  # 运行（前台）
-nohup ./lingma-ipc-proxy > /tmp/lingma-proxy.log 2>&1 &  # 后台运行
-pkill -f "lingma-ipc-proxy"         # 停止
-./scripts/rebuild-local-app.sh      # 本地桌面版：打包 -> 制停旧进程 -> 覆盖 /Applications -> 重新打开
+# Windows（当前主工作区 C:\extern\externLib\lingma-proxy）
+powershell -File scripts/build-all.ps1        # 统一构建入口：自带 cache/toolchain 下的 Go 1.23.6 / Node 20.20.2，产出桌面版
+powershell -File scripts/build-all.ps1 -Target Headless   # 仅构建无头版
+
+# 本地快速验证（bash，工具链用仓库内置的 cache/toolchain/go）
+export PATH="C:\extern\externLib\lingma-proxy\cache\toolchain\go\bin:$PATH"
+export GOPATH="C:\extern\externLib\lingma-proxy\cache\gopath"
+export GOCACHE="C:\extern\externLib\lingma-proxy\cache\gocache"
+export GOTOOLCHAIN=local
+gofmt -w .                        # 格式化
+go build ./...                    # 编译
+go test ./...                     # 全部测试
+
+# macOS 工作区（/Users/tiancheng/OpenSources/lingma-ipc-proxy）
+./scripts/rebuild-local-app.sh    # 本地桌面版：打包 -> 制停旧进程 -> 覆盖 /Applications -> 重新打开
 ENABLE_DEVTOOLS=0 ./scripts/rebuild-local-app.sh  # 本地桌面版：关闭 DevTools 右键菜单
 ```
 
@@ -48,11 +56,18 @@ ENABLE_DEVTOOLS=0 ./scripts/rebuild-local-app.sh  # 本地桌面版：关闭 Dev
 
 ## 架构
 
-- `cmd/lingma-ipc-proxy/` — 入口
-- `internal/httpapi/` — HTTP API 层（OpenAI + Anthropic 路由）
-- `internal/ipc/` — Lingma IPC 传输层（pipe/stdio）
-- `internal/service/` — 业务逻辑（prompt 构建、session 管理、图片处理）
+- `cmd/lingma-ipc-proxy/` — 无头版入口（含 CLI 工具参数）
+- `internal/httpapi/` — HTTP API 层（OpenAI + Anthropic + Responses 路由）
+- `internal/lingmaipc/` — Lingma IPC 传输层（pipe/stdio；注意目录名不是 ipc）
+- `internal/service/` — 业务逻辑（prompt 构建、session 管理、图片处理、双后端调度）
+- `internal/remote/` — Remote HTTP 后端（直连 Lingma/Qoder 云端 API、凭据加载与平台适配）
 - `internal/toolemulation/` — Tool Emulation（prompt 注入 + action block 解析）
+- `internal/modelmeta/` — 模型元数据（上下文窗口、vision 能力）
+- `internal/observe/` — 请求观测/日志记录
+- `internal/deploy/` — server bundle 导出
+- `internal/utils/` — 共享工具（TokenEstimator 是 token 估算唯一实现）
+- `internal/version/` — 版本号常量
+- `desktop/` — Wails 桌面版（Go 后端 + Vue 前端，`desktop/frontend/`）
 
 ## 关键设计
 

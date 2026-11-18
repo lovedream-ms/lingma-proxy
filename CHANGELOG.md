@@ -1,5 +1,120 @@
 # Changelog
 
+## 分支功能概览（自 README「此分支增加的内容」移入）
+
+与原始协议概念验证相比，此仓库专注于使代理可用作完整的本地产品：
+
+- **函数调用/工具**适用于 OpenAI 和 Anthropic 客户端。
+- **工具结果延续**用于多步骤 agent 循环。
+- **工具稳定性加固**带有代理侧路由提示、核心工具示例、未命中工具重试和常见别名映射，如 `Bash` 到 `terminal` 和 `Read` 到 `read_file`。
+- **Anthropic 流式工具调用加固**以便流式客户端如 Claude Code 接收解析的 `tool_use` 事件，同时默认流保持增量；完整聚合可用 `LINGMA_AGGREGATE_TOOL_STREAM=1`。
+- **图像输入**用于 OpenAI `image_url` 和 Anthropic 图像块。
+- **本地和远程图像规范化**用于 data URLs、HTTP URLs、`file://` URLs 和绝对本地路径，大型图像自动 JPEG 降采样。
+- **远程模式图像直传**将图片和图像 + 工具请求直接发送到 Remote API，工具修复请求保留原图片，不依赖 IDE IPC。
+- **请求日志图像脱敏**以便大型 base64 负载显示为图像标记，而不是破坏桌面日志视图。
+- **更多请求参数兼容性**以便更严格的客户端可以连接而无需自定义补丁。
+- **完整的请求和响应记录**在桌面应用中用于调试 400/500 错误。
+- **macOS 和 Windows 桌面应用**带有启动/停止/重启、设置、日志、模型发现、主题和窗口生命周期处理。
+- **跨平台发布打包**用于 CLI 和桌面构建。
+
+### OpenAI 兼容性
+
+代理接受常见的 OpenAI 请求字段：
+
+- `model`, `messages`, `stream`
+- `temperature`, `top_p`, `stop`
+- `max_tokens`, `max_completion_tokens`
+- `presence_penalty`, `frequency_penalty`
+- `tools`, `tool_choice`, `parallel_tool_calls`
+- `response_format`, `seed`, `user`, `reasoning_effort`
+- 通过 `image_url` data URLs、HTTP URLs、`file://` URLs 和绝对本地路径的图像输入
+
+### Anthropic 兼容性
+
+代理接受常见的 Anthropic 请求字段：
+
+- `model`, `system`, `messages`, `stream`
+- `temperature`, `top_p`, `top_k`, `stop_sequences`
+- `max_tokens`, `metadata`
+- `tools`, `tool_choice`
+- 通过 base64 源的图像块
+- 工具结果延续块
+
+### 推理/思考支持
+
+推理支持以后端为准：
+
+| 后端模式 | 请求意图 | 结构化推理输出 |
+| --- | --- | --- |
+| 远程 API | 转发 | 当前上游远程 SSE 不可用；这意味着上游响应形状不暴露单独的推理块，并非模型未执行内部推理 |
+| IPC 插件 | 转发 | 当 Lingma IPC 发出 `agent_thought_chunk` 事件时支持 |
+
+当前行为：
+
+- Anthropic `/v1/messages`
+  - 远程模式：接受 `thinking`，但通常仅返回标准文本块。这不证明模型未进行内部推理；这意味着上游远程 API 未将其作为单独块暴露。
+  - IPC 模式：当请求推理且 Lingma IPC 发出思维块时，在非流模式下返回单独的 `thinking` 块，在流模式下返回 `thinking_delta`。
+- OpenAI `/v1/responses`
+  - 远程模式：接受 `reasoning`，但不暴露单独的 `reasoning` 项，因为上游远程流不提供。这是上游响应形状限制，而非代理侧过滤。
+  - IPC 模式：当请求推理且 Lingma IPC 发出思维块时，在非流模式下返回专用的 `reasoning` 项，在流模式下返回 `response.reasoning_summary_*` 事件。
+
+真实客户端 IPC 验证：
+
+- **Hermes CLI**：端到端确认。代理发出 `thinking_delta`，Hermes 渲染可见的独立 `Reasoning` 面板，然后在最终答案之前。
+- **Claude Code**：`thinking.type=adaptive` 兼容性修复后端到端确认。代理发出 `thinking_delta`，Claude Code 的 `stream-json` 输出在最终文本块之前暴露独立思考块。
+
+代理不合成上游 Lingma 通道实际未发出的思维链文本。
+
+### IPC 推理兼容性矩阵（真实客户端）
+
+以下矩阵使用相同的固定复杂探针跨客户端：
+
+> `请比较 9.11 和 9.8，逐步解释推理过程，如果存在单独的推理字段，请单独返回它，而不是将其折叠到最终答案中。`
+
+协议层结果意味着针对 Lingma Proxy（`/v1/messages` 或 `/v1/responses`）的直接 IPC 支持探针确认上游 IPC 会话发出真实思维块，且代理将其映射到结构化推理/思考负载。客户端渲染结果意味着最终用户在该客户端中实际看到独立的推理面板/块。
+
+| 模型 | IPC 协议层结构化推理 | Claude Code + IPC | Hermes CLI + IPC | Codex CLI + IPC |
+| --- | --- | --- | --- | --- |
+| `Auto` | ✅ | ✅ 可见思考块 | ✅ 可见推理面板 | ❌ 无单独推理项渲染 |
+| `Kimi-K2.6` | ✅ | ✅ 可见思考块 | ❌ 当前 Hermes 请求形状中无可见推理面板 | ❌ 无单独推理项渲染 |
+| `MiniMax-M2.7` | ✅ | ✅ 可见思考块 | ✅ 可见推理面板 | ❌ 无单独推理项渲染 |
+| `Qwen3-Coder` | ❌ | ❌ 无结构化思考块 | ❌ 无可见推理面板 | ❌ 无单独推理项渲染 |
+| `Qwen3-Max` | ❌ | ❌ 无结构化思考块 | ❌ 无可见推理面板 | ❌ 无单独推理项渲染 |
+| `Qwen3-Thinking` | ✅ | ✅ 可见思考块 | ✅ 可见推理面板 | ✅ 单独推理项渲染 |
+| `Qwen3.6-Plus` | ✅ | ✅ 可见思考块 | ✅ 可见推理面板 | ❌ 无单独推理项渲染 |
+
+说明：
+
+- **远程 API 模式有意排除在此矩阵之外**，因为上游远程 SSE 仍未暴露单独的结构化推理块。模型仍可能内部推理；限制在于远程 API 不将该推理作为我们可以透传的结构化负载返回。
+- 返回真实 IPC 思维块的模型**不保证**每个客户端都会显示它。Claude Code、Hermes 和 Codex 都有不同的请求形状和不同的渲染规则。
+- 今天，在所有三个测试的 IPC 客户端中显示可见推理面板的最可靠通用选择是 **`Qwen3-Thinking`**。
+- `Kimi-K2.6` 是协议和渲染之间区别的好例子：IPC 协议可以返回思维块，Claude Code 可以显示它，但当前 Hermes 和 Codex 请求/渲染路径仍不将其作为单独的推理面板显示。
+
+### 图像兼容性和验证
+
+图像支持在代理协议层实现，然后针对真实客户端形状验证。当前状态如下：
+
+| 客户端/请求形状 | 状态 | 说明 |
+| --- | --- | --- |
+| OpenAI Chat Completions `image_url` data URL | 已验证 | 通过 `/v1/chat/completions` 测试；模型正确描述了图像内容。 |
+| OpenAI Chat Completions `image_url` 本地路径 / `file://` | 代理规范化支持 | 代理加载并规范化本地文件，然后发送到图像管道。 |
+| Anthropic Messages base64 图像块 | 已验证 | 通过 `/v1/messages` 测试；模型正确描述了图像内容。 |
+| Claude Code 粘贴图像 | 已验证 | 使用包含长历史、工具、base64 图像块和 Claude 图像缓存路径标记的 Claude Code 风格 Anthropic 消息测试。 |
+| Claude Code 粘贴图像 + 工具 | 已验证 | 远程模式通过 IPC 提取最新图像轮次，然后继续使用 Remote API 原生工具调用。 |
+| QoderCN IPC 图像请求 | 已验证 | 代理现在发出 QoderCN 原生 `qodercn:///agent/file?path=...` 图像 URI 方案，而不是旧版 Lingma URI；使用 `/Users/tiancheng/Pictures/ik2.jpg` 验证。 |
+| Hermes CLI `hermes chat --image` | 已验证 | 使用 `--provider custom --model kmodel --image /Users/tiancheng/Pictures/ik2.jpg` 测试；Hermes 发送 OpenAI `image_url` 到 `/v1/chat/completions`，模型正确描述了图像。 |
+| OpenClaw `infer image describe --file` | 已验证 | 配置为 `text+image` 的 `lingma-proxy/kmodel` 提供者；OpenClaw 发送 OpenAI `image_url`，模型正确描述了图像。 |
+| OpenClaw `agent` 图像标记 | 部分验证 | 在引用图像在 OpenClaw 每会话沙箱内可用后有效。主机路径如 `/Users/.../Pictures/ik2.jpg` 被 OpenClaw 自己的沙箱拒绝，在到达代理作为图像之前。 |
+| 使用标准 OpenAI 或 Anthropic 图像请求的自定义 agent | 预期兼容 | 当它们发送相同的 OpenAI `image_url` 或 Anthropic base64 图像形状时涵盖。它们自己的聊天网关、截图传递或文件发送功能在代理层之外。 |
+
+重要行为：
+
+- Remote API 模式将规范化后的图片直接发送到上游模型；已验证 OpenAI/Anthropic 图片请求及图片 + 工具调用，不需要本地 IDE IPC。
+- IPC 图像 URI 方案是运行时特定的：QoderCN 使用 `qodercn:///agent/file?path=...`，而旧版 Lingma 运行时继续使用 `lingma:///agent/file?path=...`。
+- 图像和工具一起保留在 Remote 请求中；需要 prompt/action 修复时，修复请求也会携带图片。
+- Remote 图像理解依赖所选模型的视觉能力及账号可用性。IPC 模式仍需要运行中的本地 IPC；Remote 模式无需此管道。
+- 请求日志脱敏大型图像负载，因此使用调试端点或桌面请求详情确认图像标记存在，而不暴露完整 base64 体。
+
 ## Unreleased (target: v1.7.0)
 
 ## v1.7.0 - 2026-11-05
@@ -438,3 +553,77 @@
 - Added remote credential import from local Lingma login cache or explicit credential files.
 - Added OpenAI / Anthropic compatible routing over the remote backend.
 - Added request and log debug endpoints for troubleshooting.
+
+## 发布计划（自 README 移入）
+
+### 本地发布候选流程
+
+对于 macOS 上的本地验证构建，始终使用标准脚本而不是手动退出/替换应用：
+
+```bash
+./scripts/rebuild-local-app.sh
+```
+
+该脚本执行所需序列：
+
+1. 构建桌面应用
+2. 对已安装的应用发出 macOS 双重退出序列
+3. 替换 `/Applications/Lingma Proxy.app`
+4. 重新打开已安装的应用
+
+推荐的本地发布候选清单：
+
+1. `go test ./...`
+2. `npm run build --prefix desktop/frontend`
+3. `./scripts/rebuild-local-app.sh`
+4. 验证 `/Applications/Lingma Proxy.app` 显示预期版本
+5. 运行关键桌面工作流（仪表板、请求、模型、设置、日志、反馈导出）
+6. 针对 `http://127.0.0.1:8095/v1` 运行已验证的 Codex CLI 冒烟套件
+
+### GitHub 发布流程
+
+GitHub 发布工作流由以下触发：
+
+- 推送标签如 `v1.5.2`
+- 使用标签输入手动运行 `Release` 工作流
+
+推荐的远程发布清单：
+
+1. 更新 [VERSION](./VERSION)
+2. 为同一版本在 [CHANGELOG.md](./CHANGELOG.md) 中添加专门的 `## vX.Y.Z - YYYY-MM-DD` 条目
+3. 运行 `./scripts/release-check.sh`
+4. 审查生成的 diff 并提交
+5. 将发布提交推送到 `main`
+6. 从 `VERSION` 创建并推送发布标签
+    `VERSION=$(cat VERSION)`
+    `git tag "v$VERSION" && git push origin main "v$VERSION"`
+7. 等待 GitHub Actions 构建 CLI + 桌面资产
+8. 在 Release 页面验证 DMG / ZIP / Windows 包和 SHA256 文件
+
+`./scripts/release-check.sh` 按顺序运行标准本地发布门控：
+
+1. `./scripts/sync-version.sh`
+2. `./scripts/check-version-sync.sh`
+3. `./scripts/check-release-notes.sh`
+4. `npm run build --prefix desktop/frontend`
+5. `go test ./...`
+6. `go build -o lingma-ipc-proxy ./cmd/lingma-ipc-proxy`
+7. macOS 上 `./scripts/rebuild-local-app.sh`
+
+当您只需要代码级门控而不重新构建已安装的桌面应用时，使用 `./scripts/release-check.sh --skip-rebuild-local-app`。
+
+`./scripts/rebuild-local-app.sh` 和发布工作流使用 Wails `-devtools` 和 `main.devtoolsBuild=true` 构建桌面包，因此已安装包保留右键 `Inspect Element` 菜单。仅当此调试菜单应禁用的本地重新构建时设置 `ENABLE_DEVTOOLS=0`。
+
+版本维护是脚本驱动的，发布门控现在是脚本检查的，但发布仍然是手动操作：您选择何时更新 `VERSION`、何时推送发布提交以及何时推送标签。
+
+如果您需要临时打包标签而不更改应用的内部版本行，请使用后缀标签如 `v1.4.15-fix1`。GitHub 工作流仍将打包最新代码，因为工作流匹配 `v*`。
+
+### 建议的发布摘要模板
+
+将以下内容用作下一个主线的 GitHub Release body 草稿：
+
+- 通过使用 QoderCN 原生 `qodercn:///agent/file?path=...` URI 方案修复了 QoderCN IPC 图像输入，同时保持对旧版 Lingma 运行时的 `lingma:///...` 兼容性。
+- 使用 `/Users/tiancheng/Pictures/ik2.jpg` 验证了 QoderCN IPC 图像路径；模型正确描述了海岸岩石和波浪，QoderCN 日志报告 `image detect success` / `upload image success`，没有 `invalid uri`。
+- 在打包的桌面发布和本地构建中保留了 WebView 检查器可用性，因此可以使用右键 `Inspect Element` 来调试已安装的 UI/样式/运行时问题。
+- 保留了正常发布门控：版本同步、发布说明检查、Go 测试、前端构建和打标签前的本地桌面重新构建。
+
