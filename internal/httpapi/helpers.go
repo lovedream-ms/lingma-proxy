@@ -144,19 +144,14 @@ func (s *Server) acquire(ctx context.Context) bool {
 	observe.Emit(ctx, "queued", "", 0)
 	queueCtx, cancel := context.WithTimeout(ctx, time.Duration(s.svc.RuntimeConfig().QueueTimeoutSeconds)*time.Second)
 	defer cancel()
-	select {
-	case s.sem <- struct{}{}:
+	if s.limiter.acquire(queueCtx) {
 		observe.Emit(ctx, "upstream", "", 0)
 		return true
-	case <-queueCtx.Done():
-		observe.Fail(ctx, "queue_timeout", "排队等待超时或请求已取消", "降低并发请求数量，或调整排队上限")
-		return false
 	}
+	observe.Fail(ctx, "queue_timeout", "排队等待超时或请求已取消", "降低并发请求数量，或调整排队上限")
+	return false
 }
 
 func (s *Server) release() {
-	select {
-	case <-s.sem:
-	default:
-	}
+	s.limiter.release()
 }

@@ -28,7 +28,10 @@ func TestPersonalTracePreservesProtocolAndUsage(t *testing.T) {
 
 func TestPersonalQueueCancellationIsObservable(t *testing.T) {
 	s := NewServer("", service.New(service.Config{MaxConcurrentRequests: 1}))
-	s.sem <- struct{}{}
+	// Take the only slot directly so the queued acquire below has to time out.
+	if !s.limiter.acquire(context.Background()) {
+		t.Fatal("limiter refused the only available slot")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 	defer cancel()
 	ctx, trace := observe.New(ctx, "test", "/test")

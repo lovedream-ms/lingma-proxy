@@ -35,6 +35,24 @@ func isLLMProtocol(protocol string) bool {
 	return protocol != "other"
 }
 
+// ExportMetrics returns the accumulated metric state so the desktop shell can
+// persist it across restarts. Gauges are excluded by the registry snapshot.
+func (s *Server) ExportMetrics() metrics.State {
+	if s.metrics == nil {
+		return metrics.State{}
+	}
+	return s.metrics.Snapshot()
+}
+
+// RestoreMetrics re-seeds the registry from a persisted snapshot. It is called
+// once, right after the server is built, before any traffic can be recorded.
+func (s *Server) RestoreMetrics(state metrics.State) {
+	if s.metrics == nil {
+		return
+	}
+	s.metrics.Restore(state)
+}
+
 // observeMetrics is the single choke point that feeds the registry. It is
 // called once per recorded request from withRecorder, so no service or
 // remote code needs to know that metrics exist.
@@ -112,6 +130,13 @@ func (s *Server) observeMetrics(record DebugRequestRecord, duration time.Duratio
 			"result": classifyUpstreamAttempt(attempt, index, len(trace.UpstreamAttempts), record),
 		}), 1)
 	}
+	// Same-model retries are emitted by the remote client as retry_wait trace
+	// events; counting them here keeps service and remote code metric-agnostic.
+	for _, event := range trace.Events {
+		if event.Stage == "retry_wait" {
+			registry.Add(metrics.UpstreamRetries, labels(map[string]string{"protocol": protocol}), 1)
+		}
+	}
 	if !isLLMProtocol(protocol) {
 		return
 	}
@@ -184,7 +209,7 @@ func (s *Server) updateLiveGauges() {
 	for phase, value := range phases {
 		registry.Set(metrics.InflightRequests, map[string]string{"phase": phase}, value)
 	}
-	registry.Set(metrics.SemaphoreCapacity, nil, float64(cap(s.sem)))
+	registry.Set(metrics.SemaphoreCapacity, nil, float64(s.limiter.capacity()))
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	registry.Set(metrics.RuntimeGoroutines, nil, float64(runtime.NumGoroutine()))
@@ -329,7 +354,7 @@ func (s *Server) MetricsSnapshot() map[string]any {
 		"build":         map[string]any{"version": buildVersion, "backend": backend},
 		"uptimeSeconds": time.Since(registry.StartedAt()).Seconds(),
 		"concurrency": map[string]any{
-			"capacity": cap(s.sem),
+			"capacity": s.limiter.capacity(),
 			"inflight": inflight,
 		},
 		"today": map[string]any{
@@ -358,6 +383,9 @@ func (s *Server) MetricsSnapshot() map[string]any {
 		"upstream": map[string]any{
 			"total":  upstreamTotal,
 			"counts": upstream,
+			// retries is a different axis from counts: it counts extra same-model
+			// attempts, not the outcome of an attempt.
+			"retries": int64(registry.Sum(metrics.UpstreamRetries)),
 		},
 		"errors": errors,
 	}

@@ -47,7 +47,8 @@ func (s *Service) generateLocked(
 	req ChatRequest,
 	onDelta func(StreamEvent),
 ) (result *ChatResult, err error) {
-	requestCtx, cancel := contextWithOptionalTimeout(ctx, s.cfg.Timeout)
+	cfg := s.config()
+	requestCtx, cancel := contextWithOptionalTimeout(ctx, cfg.Timeout)
 	defer cancel()
 
 	ipcClient, err := s.ensureConnected(requestCtx)
@@ -55,7 +56,7 @@ func (s *Service) generateLocked(
 		return nil, err
 	}
 
-	effectiveMode := resolveSessionMode(req, s.cfg.SessionMode)
+	effectiveMode := resolveSessionMode(req, cfg.SessionMode)
 	prompt, err := buildLingmaPrompt(req, effectiveMode, true)
 	if err != nil {
 		return nil, err
@@ -87,10 +88,10 @@ func (s *Service) generateLocked(
 	requestID := lingmaipc.CreateRequestID("serve")
 	meta := lingmaipc.CreateMeta(lingmaipc.MetaOptions{
 		RequestID:       requestID,
-		Mode:            s.cfg.Mode,
+		Mode:            cfg.Mode,
 		Model:           internalModelID,
-		ShellType:       s.cfg.ShellType,
-		CurrentFilePath: s.cfg.CurrentFilePath,
+		ShellType:       cfg.ShellType,
+		CurrentFilePath: cfg.CurrentFilePath,
 		EnabledMCP:      []any{},
 	})
 
@@ -143,10 +144,10 @@ func (s *Service) generateLocked(
 		retryRequestID := lingmaipc.CreateRequestID("serve-tool")
 		retryMeta := lingmaipc.CreateMeta(lingmaipc.MetaOptions{
 			RequestID:       retryRequestID,
-			Mode:            s.cfg.Mode,
+			Mode:            cfg.Mode,
 			Model:           internalModelID,
-			ShellType:       s.cfg.ShellType,
-			CurrentFilePath: s.cfg.CurrentFilePath,
+			ShellType:       cfg.ShellType,
+			CurrentFilePath: cfg.CurrentFilePath,
 			EnabledMCP:      []any{},
 		})
 		retryRunResult, retryErr := s.runPromptLocked(requestCtx, ipcClient, sessionID, hintPrompt, images, retryRequestID, retryMeta, onDelta)
@@ -556,11 +557,14 @@ func (s *Service) runPromptLocked(
 }
 
 func (s *Service) ipcImageURIScheme() string {
-	values := strings.ToLower(strings.Join([]string{s.cfg.Pipe, s.cfg.WebSocketURL, s.pipePath, s.endpoint}, " "))
+	cfg := s.config()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	values := strings.ToLower(strings.Join([]string{cfg.Pipe, cfg.WebSocketURL, s.pipePath, s.endpoint}, " "))
 	if strings.Contains(values, "qoder") || strings.Contains(values, "qodercn") {
 		return "qodercn"
 	}
-	return lingmaipc.DefaultImageURIScheme(s.cfg.Pipe, s.cfg.WebSocketURL)
+	return lingmaipc.DefaultImageURIScheme(cfg.Pipe, cfg.WebSocketURL)
 }
 
 func (s *Service) deleteSessionLocked(ctx context.Context, client *lingmaipc.Client, sessionID string) error {

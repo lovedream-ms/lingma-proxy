@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"lingma-ipc-proxy/desktop/autostart"
 	"lingma-ipc-proxy/internal/httpapi"
+	"lingma-ipc-proxy/internal/metrics"
 	"lingma-ipc-proxy/internal/remote"
 	"lingma-ipc-proxy/internal/service"
 	"net"
@@ -69,21 +70,26 @@ type ProxyStatus struct {
 type App struct {
 	clientMu sync.Mutex
 
-	ctx             context.Context
-	cfg             service.Config
-	mu              sync.RWMutex
-	running         bool
-	addr            string
-	startedAt       time.Time
-	models          []ModelInfo
-	server          *httpapi.Server
-	requests        []RequestRecord
-	logs            []AppLog
-	stats           TokenStats
-	quitting        bool
-	stateFlushTimer *time.Timer
-	stateFlushAt    time.Time
-	autostarter     autostart.Autostarter
+	ctx       context.Context
+	cfg       service.Config
+	mu        sync.RWMutex
+	running   bool
+	addr      string
+	startedAt time.Time
+	models    []ModelInfo
+	server    *httpapi.Server
+	requests  []RequestRecord
+	logs      []AppLog
+	stats     TokenStats
+	// persistedMetrics holds the last /metrics snapshot read from the app-state
+	// file until a live server can refresh it.
+	persistedMetrics metrics.State
+	quitting         bool
+	stateFlushTimer  *time.Timer
+	stateFlushAt     time.Time
+	autostarter      autostart.Autostarter
+	// configWatchCancel stops the hot-reload watcher started with the proxy.
+	configWatchCancel context.CancelFunc
 }
 
 // NewApp creates a new App application struct
@@ -247,7 +253,20 @@ func (a *App) StartProxy() error {
 	}
 
 	svc := service.New(cfg)
+	if path, err := configSavePath(); err == nil {
+		watchCtx, cancel := context.WithCancel(context.Background())
+		a.mu.Lock()
+		a.configWatchCancel = cancel
+		a.mu.Unlock()
+		go svc.WatchConfigFile(watchCtx, path, 2*time.Second, func(format string, args ...any) {
+			a.emitLog("info", fmt.Sprintf(format, args...))
+		})
+	}
 	server := httpapi.NewServer(addr, svc)
+	a.mu.RLock()
+	restored := a.persistedMetrics
+	a.mu.RUnlock()
+	server.RestoreMetrics(restored)
 	if err := server.ValidateListener(); err != nil {
 		return err
 	}
@@ -355,12 +374,20 @@ func (a *App) StopProxy() error {
 	}
 
 	server := a.server
+	stopWatch := a.configWatchCancel
+	a.configWatchCancel = nil
 	a.server = nil
 	a.running = false
 	a.addr = ""
 	a.startedAt = time.Time{}
 	a.models = nil
 	a.mu.Unlock()
+
+	// The config watcher owns the service this server was built on, so stop it
+	// together with the proxy instead of leaving it polling a dead service.
+	if stopWatch != nil {
+		stopWatch()
+	}
 
 	runtime.EventsEmit(a.ctx, "status:updated", a.GetStatus())
 

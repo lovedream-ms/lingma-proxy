@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"lingma-ipc-proxy/internal/observe"
 	"math/rand"
 	"net/http"
@@ -100,6 +101,36 @@ func newUpstreamError(status int, body string, headers http.Header) *UpstreamErr
 	return e
 }
 
+// retryableFailure decides whether the SAME model deserves another attempt after backoff.
+// 429 keeps honoring the server deadline; transient transport failures and 5xx previously
+// skipped same-model retry entirely and were pushed straight onto the next fallback model.
+func retryableFailure(err error) (retry bool, honorServerDeadline bool) {
+	if err == nil {
+		return false, false
+	}
+	var upstream *UpstreamError
+	if errors.As(err, &upstream) {
+		switch {
+		case upstream.StatusCode == http.StatusTooManyRequests:
+			return true, true
+		case upstream.StatusCode == http.StatusRequestTimeout, upstream.StatusCode >= http.StatusInternalServerError:
+			return true, false
+		default:
+			return false, false
+		}
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return true, false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range []string{"connection reset", "connection refused", "connection aborted", "broken pipe", "timeout awaiting response", "client.timeout", "context deadline exceeded", "eof"} {
+		if strings.Contains(msg, marker) {
+			return true, false
+		}
+	}
+	return false, false
+}
+
 func waitForContext(ctx context.Context, delay time.Duration) error {
 	if delay <= 0 {
 		return ctx.Err()
@@ -165,7 +196,8 @@ func (c *Client) Chat(ctx context.Context, request ChatRequest, onDelta func(str
 		if errors.As(err, &upstream) && upstream.QuotaExhausted {
 			return nil, err
 		}
-		if !errors.As(err, &upstream) || upstream.StatusCode != http.StatusTooManyRequests {
+		retry, honorServerDeadline := retryableFailure(err)
+		if !retry {
 			return nil, err
 		}
 		delay := baseDelay * time.Duration(1<<min(attempt, 5))
@@ -174,7 +206,7 @@ func (c *Client) Chat(ctx context.Context, request ChatRequest, onDelta func(str
 		}
 		delay = time.Duration(float64(delay) * (0.85 + rand.Float64()*0.30))
 		// A server deadline is a lower bound and is never shortened by jitter or the cap.
-		if upstream.RetryAfter > delay {
+		if honorServerDeadline && upstream != nil && upstream.RetryAfter > delay {
 			delay = upstream.RetryAfter
 		}
 		if emitted || attempt >= maxRetries {

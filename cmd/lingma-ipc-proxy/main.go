@@ -88,6 +88,10 @@ func main() {
 		log.Printf("config file: %s", configPath)
 	}
 
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	defer watchCancel()
+	go svc.WatchConfigFile(watchCtx, configPath, 2*time.Second, log.Printf)
+
 	errCh := make(chan error, 1)
 	go func() {
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {

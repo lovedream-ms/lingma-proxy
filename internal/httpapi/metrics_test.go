@@ -2,11 +2,15 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"lingma-ipc-proxy/internal/remote"
 	"lingma-ipc-proxy/internal/service"
 )
 
@@ -95,5 +99,55 @@ func TestMetricsRequiresAdminKey(t *testing.T) {
 	}
 	if code, body := metricsGet(t, server, "/metrics", "secret-admin"); code != http.StatusOK {
 		t.Fatalf("admin key metrics status %d: %s", code, body)
+	}
+}
+
+// lingma_proxy_upstream_retries_total is fed from the retry_wait trace events, so
+// it only moves when the same model is actually retried. The stub fails twice with
+// 503 before succeeding, which must show up as two retries on one successful call.
+func TestMetricsCountsSameModelRetries(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"chat":[{"key":"kmodel","display_name":"Kimi","enable":true}]}`)
+			return
+		}
+		if calls.Add(1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprint(w, `{"error":{"code":"server_error","message":"upstream busy"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		inner, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": "ok"}}}})
+		outer, _ := json.Marshal(map[string]any{"body": string(inner), "statusCodeValue": 200})
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", outer)
+	}))
+	t.Cleanup(upstream.Close)
+	auth := filepath.Join(t.TempDir(), "auth.json")
+	if err := remote.SaveCredentialFile(remote.Credential{CosyKey: "test", EncryptUserInfo: "test", UserID: "test", MachineID: "test"}, auth); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(service.Config{
+		Backend:                service.BackendRemote,
+		RemoteBaseURL:          upstream.URL,
+		RemoteAuthFile:         auth,
+		RemoteRetryBaseDelayMS: 100,
+	})
+	t.Cleanup(func() { _ = svc.Close() })
+	server := NewServer("", svc)
+
+	verifyHarnessRequestBody(t, server, verifyHarnessRequest)
+	if calls.Load() != 3 {
+		t.Fatalf("upstream calls = %d, want 3", calls.Load())
+	}
+
+	_, body := metricsGet(t, server, "/metrics", "")
+	want := `lingma_proxy_upstream_retries_total{protocol="openai_chat"} 2`
+	if !strings.Contains(body, want) {
+		t.Fatalf("metric text missing %q:\n%s", want, body)
+	}
+	// Retries must not be double-counted as extra requests.
+	if strings.Contains(body, `lingma_proxy_requests_total{method="POST",protocol="openai_chat",status="200"} 2`) {
+		t.Fatalf("retries inflated requests_total:\n%s", body)
 	}
 }

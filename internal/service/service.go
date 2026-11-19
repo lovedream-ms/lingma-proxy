@@ -198,6 +198,9 @@ type Service struct {
 	publicModelNames map[string]string // upstream id -> public name
 	remoteClient     *remote.Client
 	remoteProbeCache map[string]remoteModelProbeEntry
+	// OnSettingsApplied is fired after a successful hot reload so listeners
+	// (for example the HTTP concurrency limiter) can react to the new config.
+	OnSettingsApplied func(Config)
 }
 
 type promptRunResult struct {

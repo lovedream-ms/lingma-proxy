@@ -59,13 +59,13 @@ type Sample struct {
 // HourBucket accumulates coarse hourly totals. Prometheus counters cannot
 // express "today" or "per hour", so the dashboard card reads this ring.
 type HourBucket struct {
-	Hour      int64
-	Requests  int64
-	Success   int64
-	Timeout   int64
-	Protocols map[string]int64
-	Input     int64
-	Output    int64
+	Hour      int64            `json:"hour"`
+	Requests  int64            `json:"requests"`
+	Success   int64            `json:"success"`
+	Timeout   int64            `json:"timeout,omitempty"`
+	Protocols map[string]int64 `json:"protocols,omitempty"`
+	Input     int64            `json:"input"`
+	Output    int64            `json:"output"`
 }
 
 type seriesData struct {
@@ -89,7 +89,7 @@ type Registry struct {
 
 // NewRegistry returns an empty registry stamped with the current time.
 func NewRegistry() *Registry {
-	return &Registry{
+	registry := &Registry{
 		kinds:   map[string]string{},
 		helps:   map[string]string{},
 		bounds:  map[string][]float64{},
@@ -97,6 +97,8 @@ func NewRegistry() *Registry {
 		hours:   map[int64]*HourBucket{},
 		started: time.Now(),
 	}
+	registry.declareFamilies()
+	return registry
 }
 
 // StartedAt reports when the registry (i.e. the proxy process) began counting.

@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+
+	"lingma-ipc-proxy/internal/metrics"
 	"strings"
 	"time"
 )
@@ -18,6 +20,9 @@ type appStateFile struct {
 	Logs     []AppLog        `json:"logs"`
 	Stats    TokenStats      `json:"stats"`
 	Models   []ModelInfo     `json:"models,omitempty"`
+	// Metrics carries the /metrics counters and the hourly ring so the
+	// dashboard card keeps its totals across restarts.
+	Metrics metrics.State `json:"metrics,omitempty"`
 }
 
 func (a *App) loadAppState() error {
@@ -58,6 +63,7 @@ func (a *App) loadAppState() error {
 	a.logs = state.Logs
 	a.stats = state.Stats
 	a.models = state.Models
+	a.persistedMetrics = state.Metrics
 	if a.stats.ByModel == nil {
 		a.stats.ByModel = map[string]int{}
 	}
@@ -106,6 +112,11 @@ func (a *App) flushAppStateLocked() {
 		Logs:     trimPersistedLogs(a.logs),
 		Stats:    a.stats,
 		Models:   a.models,
+	}
+	if server := a.server; server != nil {
+		state.Metrics = server.ExportMetrics()
+	} else {
+		state.Metrics = a.persistedMetrics
 	}
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {

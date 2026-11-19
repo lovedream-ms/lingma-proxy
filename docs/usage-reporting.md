@@ -32,7 +32,7 @@
 
 原生工具调用在参数完整、归一化和循环检查通过后才发送，不能逐片段提前执行。普通文本保持流式；已有循环证据的响应先暂存，防止纠偏前言泄漏。工具片段的首包会相应推迟到校验完成。纠偏 usage 累计两次生成的消耗，上下文占用仍使用最后一次生成的数据。
 
-启动前可通过环境变量调整阈值（修改后重启代理）：
+启动前可通过环境变量调整阈值（这些阈值是启动项，修改后需重启代理）：
 
 | 环境变量 | 默认值 | 含义 |
 | --- | --- | --- |
@@ -52,6 +52,11 @@
 | `internal/service/tool_loop.go` | 已完成调用/结果配对、周期检测、一次纠偏和下发前拦截 |
 | `internal/toolemulation/toolemulation.go` | action 解析、工具名称与参数归一化 |
 | `internal/utils/token_estimator.go` | 缺失上游计数时的估算辅助逻辑 |
+| `internal/metrics/` | 指标注册表、Prometheus 文本编码、跨重启的状态快照与恢复 |
+| `internal/httpapi/metrics.go` | 请求完成时的唯一采集点、`/metrics` 文本与 JSON 快照 |
+| `internal/httpapi/limiter.go` | 可伸缩并发闸门，使 `max_concurrent_requests` 热生效 |
+| `internal/service/runtime_settings.go` | 运行时设置校验、热替换与配置文件轮询 |
+| `internal/remote/rate_limit.go` | 上游错误解析与同模型重试判定 |
 
 路径均相对仓库根目录。有效回归测试放在对应包的 `_test.go` 中；历史测试原型移入缓存归档，避免多包混放破坏 Go 测试发现。
 
@@ -124,6 +129,19 @@ Qwen 的 `minimal`、`medium`、`high` 可以被接受，但补测仍未确认�
 | Token 消耗 | `totals.tokensIn` / `tokensOut` / `estimatedShare` | `estimatedShare` 是本地估算 token 占总 token 的比例，上游返回 usage 的部分记为 `estimated="false"` |
 | 每小时 Token | `hourly[]` | 保留最近 48 个小时桶，卡片展示最后 24 个；输入为柱体、输出为底部高亮段 |
 | 模型分布 | `models[]` | 按请求数排序，取前 4 个；分母是这些模型自身的请求合计 |
-| 上游尝试结果 | `upstream.counts` | 逐个上游尝试分类：`success` 首次被接受、`retry` 修复重试被接受、`fallback` 被拒后仍有后续尝试、`rate_limited` 命中 429、`failed` 最后一次尝试被拒 |
+| 上游尝试结果 | `upstream.counts` + `upstream.retries` | 逐个上游尝试分类：`success` 首次被接受、`retry` 修复重试被接受、`fallback` 被拒后仍有后续尝试、`rate_limited` 命中 429、`failed` 最后一次尝试被拒；`retries` 是另一条轴，统计同模型额外重试次数，不计入上面的分类合计 |
 
 `upstream_results_total` 统计的是上游尝试次数，`today.requests` 统计的是客户端请求次数，一次请求可能包含多次上游尝试，因此两个总数不相等是预期行为。IPC 后端不记录上游尝试，所以纯 IPC 部署下「上游尝试结果」会保持为 0，而 Token 一律计入 `estimated="true"`。
+
+### 同模型重试
+
+`lingma_proxy_upstream_retries_total{protocol}` 统计同一模型上的重试次数，取自上游追踪里的 `retry_wait` 事件，因此一次客户端请求无论重试几次都只在 `requests_total` 里计一次。重试规则：
+
+- 429 按 `Retry-After` 与指数退避中的较大值等待，保留服务端截止时间语义。
+- 5xx、408、超时、连接重置、`broken pipe`、意外 EOF 按指数退避重试，不读取 `Retry-After`。
+- 400 / 401 等永久错误与额度耗尽不重试；已经向客户端发出内容后不再重试，避免重复输出。
+- 重试次数用尽后仍返回原始上游错误，模型回退链路照旧接管，`remote_fallback_models` 的行为未改变。
+
+### 重启后的连续性
+
+桌面版把累计计数与小时桶写入 `<config>.state.json`，启动时按“只增不减”恢复：计数器取较大值、直方图取样本数较多的一份、小时桶取请求数较多的一份。因此重启不会让「今日请求」和 Token 累计归零，也不会因为重复计数而虚高。进程内实时量（`inflight_requests`、`semaphore_capacity`、`runtime_*`、`uptime_seconds`）始终反映当前进程，不做恢复。无头版没有状态文件，重启后计数从 0 开始，由 Prometheus 的 `rate()` / `increase()` 拼接。

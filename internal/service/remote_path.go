@@ -53,6 +53,7 @@ func (s *Service) generateRemoteInternal(
 
 	models := s.remoteAttemptModels(ctx, req.Model)
 	client := s.remoteClientLocked()
+	cfg := s.config()
 	var lastErr error
 	for i, model := range models {
 		stage := "upstream"
@@ -60,7 +61,7 @@ func (s *Service) generateRemoteInternal(
 			stage = "fallback"
 		}
 		observe.Emit(ctx, stage, model, 0)
-		attemptCtx, cancel := contextWithOptionalTimeout(ctx, s.cfg.Timeout)
+		attemptCtx, cancel := contextWithOptionalTimeout(ctx, cfg.Timeout)
 		result, emitted, err := s.generateRemoteWithModel(attemptCtx, client, req, prompt, model, onDelta, emulateTools)
 		cancel()
 		if err == nil {
@@ -94,6 +95,7 @@ func (s *Service) generateRemoteWithModel(
 	emulateTools bool,
 ) (*ChatResult, bool, error) {
 	// Short speculative preambles cannot be retracted after streaming.
+	cfg := s.config()
 	emitted := false
 	var pending strings.Builder
 	delta := func(text string) {
@@ -213,7 +215,7 @@ func (s *Service) generateRemoteWithModel(
 		RequestID:             remoteResult.RequestID,
 		FinishReason:          "stop",
 		StopReason:            "stop",
-		Endpoint:              remote.ResolveBaseURL(s.cfg.RemoteBaseURL),
+		Endpoint:              remote.ResolveBaseURL(cfg.RemoteBaseURL),
 		Transport:             "remote",
 		EffectiveSession:      SessionModeFresh,
 		ToolCalls:             remoteResult.ToolCalls,
@@ -326,7 +328,7 @@ func shouldRetryRemoteNativeTool(req ChatRequest, text string) bool {
 func (s *Service) remoteAttemptModels(ctx context.Context, primary string) []string {
 	primary = s.resolveRemoteModelID(primary)
 	models := []string{primary}
-	if !s.cfg.RemoteFallbackEnabled {
+	if !s.config().RemoteFallbackEnabled {
 		return models
 	}
 
@@ -361,7 +363,7 @@ func (s *Service) remoteAttemptModels(ctx context.Context, primary string) []str
 
 func (s *Service) resolveRemoteModelID(model string) string {
 	model = strings.TrimSpace(model)
-	if target := s.cfg.ModelAliases[model]; target != "" {
+	if target := s.config().ModelAliases[model]; target != "" {
 		model = target
 	}
 	s.mu.Lock()
@@ -377,7 +379,7 @@ func (s *Service) resolveRemoteModelID(model string) string {
 }
 
 func (s *Service) remoteFallbackModels() []string {
-	fallbackModels := s.cfg.RemoteFallbackModels
+	fallbackModels := s.config().RemoteFallbackModels
 	if len(fallbackModels) == 0 {
 		fallbackModels = DefaultRemoteFallbackModels()
 	}

@@ -42,6 +42,11 @@ var (
 		Name: "lingma_proxy_upstream_results_total",
 		Help: "Upstream attempts classified as success, retry, fallback, rate_limited or failed.",
 	}
+	// UpstreamRetries counts same-model retries scheduled after a transient failure; label: protocol.
+	UpstreamRetries = &Counter{
+		Name: "lingma_proxy_upstream_retries_total",
+		Help: "Same-model retries scheduled after a transient upstream failure, by protocol.",
+	}
 	// ErrorsTotal counts traced error codes; label: code.
 	ErrorsTotal = &Counter{
 		Name: "lingma_proxy_errors_total",

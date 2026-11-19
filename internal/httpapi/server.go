@@ -20,7 +20,7 @@ type Server struct {
 
 	svc     *service.Service
 	http    *http.Server
-	sem     chan struct{}
+	limiter *limiter
 	recMu   sync.RWMutex
 	records []debugRequestRecord
 	logs    []debugLogRecord
@@ -164,9 +164,15 @@ func NewServer(addr string, svc *service.Service) *Server {
 	s := &Server{
 		svc:     svc,
 		active:  make(map[string]*observe.Trace),
-		sem:     make(chan struct{}, svc.MaxConcurrentRequests()),
+		limiter: newLimiter(svc.MaxConcurrentRequests),
 		metrics: metrics.NewRegistry(),
 	}
+	// A hot reload may raise the concurrency limit while requests are queued, so the
+	// limiter has to be woken up after every successful swap.
+	svc.OnSettingsApplied = func(service.Config) {
+		s.limiter.wake()
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleRoot)
 	mux.HandleFunc("/health", s.handleRoot)

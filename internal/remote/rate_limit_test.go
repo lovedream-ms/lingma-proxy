@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -127,5 +128,78 @@ func TestVerifyRemoteCallsAreNotLocallySerialized(t *testing.T) {
 	case <-entered:
 	case <-ctx.Done():
 		t.Fatal("new requests were locally serialized")
+	}
+}
+
+// retryableFailure is the gate that decides whether the same model gets another
+// attempt. 429 keeps honouring the server deadline; transient transport failures
+// and 5xx retry with backoff only; permanent client errors never replay.
+func TestVerifyRetryableFailureClassification(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      error
+		retry    bool
+		deadline bool
+	}{
+		{"nil", nil, false, false},
+		{"429", &UpstreamError{StatusCode: 429}, true, true},
+		{"408", &UpstreamError{StatusCode: 408}, true, false},
+		{"500", &UpstreamError{StatusCode: 500}, true, false},
+		{"503", &UpstreamError{StatusCode: 503}, true, false},
+		{"400", &UpstreamError{StatusCode: 400}, false, false},
+		{"401", &UpstreamError{StatusCode: 401}, false, false},
+		{"unexpected eof", io.ErrUnexpectedEOF, true, false},
+		{"connection reset", errors.New("read tcp: connection reset by peer"), true, false},
+		{"deadline exceeded", context.DeadlineExceeded, true, false},
+		{"client timeout", errors.New("Get \"http://x\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"), true, false},
+		{"bad request text", errors.New("remote chat status 400"), false, false},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			retry, deadline := retryableFailure(item.err)
+			if retry != item.retry || deadline != item.deadline {
+				t.Fatalf("retryableFailure(%v) = %v/%v, want %v/%v", item.err, retry, deadline, item.retry, item.deadline)
+			}
+		})
+	}
+}
+
+// A 5xx used to fail the attempt on the spot, which pushed the conversation onto
+// the next fallback model. Now the same model is retried first.
+func TestVerifyTransientUpstreamErrorsRetrySameModel(t *testing.T) {
+	var calls atomic.Int32
+	client := verifyRateClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) <= 2 {
+			w.WriteHeader(503)
+			fmt.Fprint(w, `{"error":{"code":"server_error","message":"upstream busy"}}`)
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"}}]}\n\ndata: [DONE]\n\n")
+	})
+	result, err := client.Chat(context.Background(), ChatRequest{Model: "qmodel", Prompt: "hello"}, nil)
+	if err != nil {
+		t.Fatalf("transient failure was not recovered: %v", err)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("expected two retries then success, calls=%d", calls.Load())
+	}
+	if !strings.Contains(result.Text, "recovered") {
+		t.Fatalf("unexpected output %q", result.Text)
+	}
+}
+
+// Exhausting the retry budget must still surface the upstream error so the model
+// fallback loop in the service layer can take over.
+func TestVerifyTransientUpstreamErrorsGiveUpAfterBudget(t *testing.T) {
+	var calls atomic.Int32
+	client := verifyRateClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(503)
+		fmt.Fprint(w, `{"error":{"code":"server_error","message":"upstream busy"}}`)
+	})
+	_, err := client.Chat(context.Background(), ChatRequest{Model: "qmodel", Prompt: "hello"}, nil)
+	var upstream *UpstreamError
+	if !errors.As(err, &upstream) || upstream.StatusCode != 503 || calls.Load() != 4 {
+		t.Fatalf("expected initial plus 3 bounded retries: calls=%d err=%v", calls.Load(), err)
 	}
 }

@@ -54,8 +54,9 @@ func DiagnoseError(err error) Diagnostic {
 // Diagnose lists models but never sends a generation probe unless explicitly requested.
 func (s *Service) Diagnose(ctx context.Context, generate bool) []Diagnostic {
 	out := []Diagnostic{}
-	if s.cfg.Backend == BackendRemote {
-		cred, err := remote.LoadCredential(s.cfg.RemoteAuthFile)
+	cfg := s.config()
+	if cfg.Backend == BackendRemote {
+		cred, err := remote.LoadCredential(cfg.RemoteAuthFile)
 		if err != nil {
 			return []Diagnostic{DiagnoseError(err)}
 		}

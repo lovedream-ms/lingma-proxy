@@ -528,6 +528,19 @@ codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --js
 4. 命令行标志
 5. 桌面设置页面更新
 
+### 配置热重载
+
+代理运行时会轮询正在使用的配置文件（`-config` / `LINGMA_PROXY_CONFIG` 指定的路径；未指定配置文件时不轮询），发现变更即校验并生效，无需重启：
+
+- 校验失败（例如日志模式拼错、并发数越界）时保留原配置，只在日志里报告错误，运行中的代理不受坏文件影响。
+- 生效范围是运行时设置：`model_aliases`、`api_key`、`admin_key`、`allowed_origins`、`log_mode`、`log_body_max_bytes`、`log_max_bytes`、`log_retention_days`、`max_request_bytes`、`queue_timeout_seconds`、`max_concurrent_requests`、`remote_retry_count`、`remote_retry_base_delay_ms`、`aggregate_tool_stream`。
+- 其余键（`host`、`port`、`backend`、`transport`、`pipe`、`websocket_url`、`cwd`、`mode`、`session_mode` 等监听地址与会话身份相关项）仍需重启，重载日志会逐条点名，例如 `these config keys need a proxy restart to take effect: backend, host, port`。
+- 重载沿用启动时的优先级：文件里显式写出的值生效，留空的键回落到环境变量与默认值（`LINGMA_PROXY_*` 始终优先）。
+- 改动 `remote_retry_count` / `remote_retry_base_delay_ms` / `remote_base_url` / `remote_auth_file` / `remote_proxy_url` / `remote_version` / `timeout` 会丢弃缓存的上游客户端，下一个请求按新配置重建。
+- 改动 `model_aliases` 会清空模型目录缓存，下一次请求按新别名重建对外模型名。
+- `max_concurrent_requests` 由可伸缩的并发闸门承载：调小后随在途请求排空生效，调大会立刻唤醒排队中的请求。桌面「运行统计」卡片的并发上限与 `lingma_proxy_semaphore_capacity` 同步变化。
+- 桌面版在设置页保存时仍会重启代理（会话与监听地址可能同时变化）；文件轮询主要服务无头版和 SSH 上手改配置的场景。
+
 ## 并发
 
 旧版本构建会拒绝并发聊天请求，并返回 `rate_limit_error`，表示代理一次只处理一个请求。当前构建使用小型执行池代替：

@@ -17,7 +17,7 @@ func TestVerifyUISettingsReachHTTPExecution(t *testing.T) {
 	disabled := false
 	svc := service.New(service.Config{MaxConcurrentRequests: 9, AggregateToolStream: &disabled})
 	server := NewServer("", svc)
-	if cap(server.sem) != 9 {
+	if server.limiter.capacity() != 9 {
 		t.Fatal("HTTP concurrency ignored saved setting")
 	}
 	req := service.ChatRequest{Tools: []toolemulation.ToolDef{{Name: "echo"}}}

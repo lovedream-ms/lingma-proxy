@@ -1,10 +1,14 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // RuntimeSettingsFile is shared by desktop and console config readers.
@@ -148,7 +152,161 @@ func (cfg Config) ValidateRuntimeSettings() error {
 	return nil
 }
 
-func (s *Service) MaxConcurrentRequests() int { return max(1, min(16, s.cfg.MaxConcurrentRequests)) }
-func (s *Service) AggregateToolStream() *bool { return s.cfg.AggregateToolStream }
+func (s *Service) MaxConcurrentRequests() int {
+	return max(1, min(16, s.config().MaxConcurrentRequests))
+}
+func (s *Service) AggregateToolStream() *bool { return s.config().AggregateToolStream }
 
 func (s *Service) RuntimeConfig() Config { s.mu.Lock(); defer s.mu.Unlock(); return s.cfg }
+
+// config snapshots the live configuration under the service mutex. Every read
+// outside a locked function must go through it so a hot reload can swap the
+// whole struct atomically.
+func (s *Service) config() Config { return s.RuntimeConfig() }
+
+// runtimeSettingKeys lists the config keys that can be swapped without a restart.
+var runtimeSettingKeys = map[string]bool{
+	"model_aliases": true, "api_key": true, "admin_key": true, "allowed_origins": true,
+	"log_mode": true, "log_body_max_bytes": true, "log_max_bytes": true, "log_retention_days": true,
+	"max_request_bytes": true, "queue_timeout_seconds": true, "max_concurrent_requests": true,
+	"remote_retry_count": true, "remote_retry_base_delay_ms": true, "aggregate_tool_stream": true,
+}
+
+// ApplyRuntimeSettings hot-swaps the runtime settings of a running service. The
+// live config is the base, so address, backend, transport and model routing keep
+// their startup values: editing those still needs a restart. A rejected file
+// leaves the running configuration untouched.
+func (s *Service) ApplyRuntimeSettings(settings RuntimeSettingsFile) error {
+	current := s.config()
+	next := current
+	settings.Apply(&next)
+	next = NormalizeRuntimeSettings(next)
+	if err := next.ValidateRuntimeSettings(); err != nil {
+		return err
+	}
+
+	remoteChanged := retryCountValue(next.RemoteRetryCount) != retryCountValue(current.RemoteRetryCount) ||
+		next.RemoteRetryBaseDelayMS != current.RemoteRetryBaseDelayMS ||
+		next.RemoteBaseURL != current.RemoteBaseURL ||
+		next.RemoteAuthFile != current.RemoteAuthFile ||
+		next.RemoteProxyURL != current.RemoteProxyURL ||
+		next.RemoteVersion != current.RemoteVersion ||
+		next.Timeout != current.Timeout
+	aliasesChanged := !stringMapsEqual(next.ModelAliases, current.ModelAliases)
+
+	s.mu.Lock()
+	s.cfg = next
+	if remoteChanged {
+		// The cached client carries retry and transport settings, so drop it and
+		// let the next request rebuild from the new config.
+		s.remoteClient = nil
+	}
+	if aliasesChanged {
+		// Clearing the caches makes PreparePublicModel rebuild the catalogue with
+		// the new aliases instead of serving the previous public names.
+		s.modelMap = nil
+		s.modelLimits = nil
+		s.publicModelNames = nil
+	}
+	callback := s.OnSettingsApplied
+	s.mu.Unlock()
+
+	if callback != nil {
+		callback(next)
+	}
+	return nil
+}
+
+func retryCountValue(value *int) int {
+	if value == nil {
+		return -1
+	}
+	return *value
+}
+
+func stringMapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, value := range a {
+		if other, ok := b[key]; !ok || other != value {
+			return false
+		}
+	}
+	return true
+}
+
+// WatchConfigFile polls a config file and applies runtime edits as soon as they
+// land. fsnotify is deliberately not a dependency: a coarse mtime/size poll is
+// enough for a hand-edited personal config and keeps the build self-contained.
+// Keys outside RuntimeSettingsFile are reported as restart-only.
+func (s *Service) WatchConfigFile(ctx context.Context, path string, interval time.Duration, logf func(string, ...any)) {
+	if strings.TrimSpace(path) == "" || interval <= 0 {
+		return
+	}
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	defer func() {
+		if err := recover(); err != nil {
+			logf("config watcher stopped: %v", err)
+		}
+	}()
+
+	var modified time.Time
+	var size int64
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			info, err := os.Stat(path)
+			if err != nil || info.IsDir() {
+				// A missing file is normal while an editor writes it atomically.
+				continue
+			}
+			stamp, currentSize := info.ModTime(), info.Size()
+			if stamp.Equal(modified) && currentSize == size {
+				continue
+			}
+			modified, size = stamp, currentSize
+			s.applyConfigFile(path, logf)
+		}
+	}
+}
+
+func (s *Service) applyConfigFile(path string, logf func(string, ...any)) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		logf("config reload skipped, file unreadable: %v", err)
+		return
+	}
+	var settings RuntimeSettingsFile
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		logf("config reload rejected, keeping the running settings: %v", err)
+		return
+	}
+	if err := s.ApplyRuntimeSettings(settings); err != nil {
+		logf("config reload rejected, keeping the running settings: %v", err)
+		return
+	}
+	logf("config reloaded from %s", path)
+
+	// Report keys that the watcher cannot apply so the user knows to restart.
+	var keys map[string]any
+	if json.Unmarshal(raw, &keys) != nil {
+		return
+	}
+	restart := make([]string, 0, len(keys))
+	for key := range keys {
+		if !runtimeSettingKeys[key] {
+			restart = append(restart, key)
+		}
+	}
+	if len(restart) > 0 {
+		sort.Strings(restart)
+		logf("these config keys need a proxy restart to take effect: %s", strings.Join(restart, ", "))
+	}
+}

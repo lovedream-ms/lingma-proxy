@@ -509,7 +509,7 @@ onUnmounted(() => {
         <div class="panel-header">
           <div>
             <h2>运行统计</h2>
-            <p>自启动累计 {{ metricsUptime }} · 不受日志 7 天淘汰影响</p>
+            <p>本次运行 {{ metricsUptime }} · 计数跨重启保留 · 不受日志 7 天淘汰影响</p>
           </div>
           <span class="status-chip" :class="metricsChip.tone">{{ metricsChip.label }}</span>
         </div>
@@ -566,6 +566,7 @@ onUnmounted(() => {
                 <span>降级 <strong>{{ metricsUpstreamCounts.fallback || 0 }}</strong></span>
                 <span>限流 429 <strong>{{ metricsUpstreamCounts.rate_limited || 0 }}</strong></span>
                 <span>失败 <strong>{{ metricsUpstreamCounts.failed || 0 }}</strong></span>
+              <span>同模型重试 <strong>{{ metricsUpstream.retries || 0 }}</strong></span>
               </div>
             </div>
           </div>
