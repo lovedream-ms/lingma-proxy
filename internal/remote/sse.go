@@ -43,7 +43,7 @@ type remoteUsage struct {
 	TotalTokens         int `json:"total_tokens"`
 	CachedTokens        int `json:"cached_tokens"`
 	PromptTokensDetails *struct {
-		CachedTokens int `json:"cached_tokens"`
+		CachedTokens *int `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
 	CompletionTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
@@ -119,7 +119,7 @@ func mergeRemoteUsage(previous, next *remoteUsage) *remoteUsage {
 	if next.TotalTokens > 0 {
 		merged.TotalTokens = next.TotalTokens
 	}
-	if next.PromptTokensDetails != nil {
+	if next.PromptTokensDetails != nil && next.PromptTokensDetails.CachedTokens != nil {
 		merged.PromptTokensDetails = next.PromptTokensDetails
 	}
 	if next.CompletionTokensDetails != nil {
@@ -128,7 +128,7 @@ func mergeRemoteUsage(previous, next *remoteUsage) *remoteUsage {
 	if next.cachedPresent || next.CachedTokens > 0 {
 		merged.CachedTokens = next.CachedTokens
 		merged.cachedPresent = true
-		if next.PromptTokensDetails == nil {
+		if next.PromptTokensDetails == nil || next.PromptTokensDetails.CachedTokens == nil {
 			merged.PromptTokensDetails = nil
 		}
 	}
@@ -141,13 +141,23 @@ func (u *remoteUsage) cacheReadTokens() int {
 	if u == nil {
 		return 0
 	}
-	if u.PromptTokensDetails != nil {
-		return max(0, u.PromptTokensDetails.CachedTokens)
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens != nil {
+		return max(0, *u.PromptTokensDetails.CachedTokens)
 	}
 	if u.CachedTokens > 0 {
 		return u.CachedTokens
 	}
 	return 0
+}
+
+func (u *remoteUsage) cacheReported() bool {
+	if u == nil {
+		return false
+	}
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens != nil {
+		return *u.PromptTokensDetails.CachedTokens >= 0
+	}
+	return u.cachedPresent
 }
 
 // reasoningTokens returns the reasoning tokens the upstream reports separately

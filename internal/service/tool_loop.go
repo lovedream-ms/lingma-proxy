@@ -252,6 +252,7 @@ func (s *Service) generateGuarded(ctx context.Context, req ChatRequest, onDelta 
 	corrected.InputTokens += result.InputTokens
 	corrected.OutputTokens += result.OutputTokens
 	corrected.CachedTokens += result.CachedTokens
+	corrected.CacheUsageKnown = corrected.CacheUsageKnown && result.CacheUsageKnown
 	corrected.ReasoningTokens += result.ReasoningTokens
 	corrected.InputTokensEstimated = corrected.InputTokensEstimated || result.InputTokensEstimated
 	corrected.OutputTokensEstimated = corrected.OutputTokensEstimated || result.OutputTokensEstimated

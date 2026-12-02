@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ClearRequests, GetRequestDetail, GetRequestSummaries } from '../../wailsjs/go/main/App.js'
 import { ClipboardSetText } from '../../wailsjs/runtime'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -11,6 +11,7 @@ const props = defineProps({
     type: String,
     default: null
   },
+  failureFilterVersion: { type: Number, default: 0 },
   initialRequests: {
     type: Array,
     default: () => []
@@ -25,15 +26,18 @@ const selectedDetail = ref(null)
 const detailLoading = ref(false)
 const query = ref('')
 const activeStatus = ref('all')
-const pendingSelectId = ref(null)
 const loading = ref(requests.value.length === 0)
+const expanded = ref({})
+const detailError = ref('')
+const requestList = ref(null)
+let detailVersion = 0
 const activeDetailPane = ref('request')
 const requestViewerRef = ref(null)
 const responseViewerRef = ref(null)
 const clearConfirmOpen = ref(false)
 let refreshTimer = null
 
-function stageLabel(value) { return ({received:'已接收',queued:'排队',upstream:'等待上游',generating:'收到上游内容',retry_wait:'退避重试',fallback:'切换模型',completed:'结束'})[value] || value }
+function stageLabel(value) { return ({received:'已接收',queued:'排队',upstream:'等待上游',generating:'收到上游内容',retry_wait:'等待重试',fallback:'切换模型',completed:'请求结束'})[value] || value }
 function requestKey(request) {
   return request?.id || request?.createdAt || request?.time || ''
 }
@@ -45,9 +49,9 @@ const filtered = computed(() => {
     const code = Number(request.statusCode)
     const matchesStatus =
       activeStatus.value === 'all' ||
-      (activeStatus.value === 'ok' && code >= 200 && code < 300) ||
-      (activeStatus.value === 'err' && code >= 400) ||
-      (activeStatus.value === 'warn' && code >= 300 && code < 400)
+      (activeStatus.value === 'ok' && code >= 200 && code < 300 && !isFailure(request)) ||
+      (activeStatus.value === 'err' && isFailure(request)) ||
+      (activeStatus.value === 'warn' && code >= 300 && code < 400 && !isFailure(request))
     return matchesQuery && matchesStatus
   })
 })
@@ -59,10 +63,6 @@ async function refresh() {
   try {
     const items = await safeInvoke(() => GetRequestSummaries(), requests.value, 'GetRequestSummaries unavailable in browser preview')
     requests.value = Array.isArray(items) ? items : requests.value
-    if (pendingSelectId.value) {
-      selectRequestById(pendingSelectId.value)
-      pendingSelectId.value = null
-    }
   } finally {
     loading.value = false
   }
@@ -70,6 +70,8 @@ async function refresh() {
 
 async function clear() {
   await safeInvoke(() => ClearRequests(), undefined, 'ClearRequests unavailable in browser preview')
+  detailVersion++
+  detailLoading.value = false
   requests.value = []
   selectedKey.value = null
   selectedDetail.value = null
@@ -89,63 +91,97 @@ async function proceedClear() {
   await clear()
 }
 
-function statusClass(code) {
-  if (code >= 200 && code < 300) return 'ok'
-  if (code >= 400) return 'err'
+function isFailure(request) {
+  return request.statusCode >= 400 || request.diagnosis?.status === 'error'
+}
+
+function statusClass(request) {
+  if (isFailure(request)) return 'err'
+  if (request.statusCode >= 200 && request.statusCode < 300) return 'ok'
   return 'warn'
 }
 
-async function loadDetail(requestId) {
-  const key = (requestId || '').trim()
-  if (!key) {
-    selectedDetail.value = null
-    return
-  }
+function statusLabel(request) {
+  if (isFailure(request)) return '失败'
+  const code = request.statusCode
+  if (code >= 300) return '跳转'
+  if (code >= 200) return '成功'
+  return '未知'
+}
+
+async function loadDetail(key) {
+  if (!key) return
+  const version = ++detailVersion
+  selectedKey.value = key
+  selectedDetail.value = null
   detailLoading.value = true
+  detailError.value = ''
+  expanded.value = {}
+  activeDetailPane.value = 'request'
   try {
-    selectedDetail.value = await safeInvoke(
-      () => GetRequestDetail(key),
-      () => requests.value.find((item) => requestKey(item) === key) || null,
-      'GetRequestDetail unavailable in browser preview'
-    )
+    const detail = await GetRequestDetail(key)
+    if (version === detailVersion) selectedDetail.value = detail
+  } catch (error) {
+    if (version === detailVersion) detailError.value = String(error)
   } finally {
-    detailLoading.value = false
+    if (version === detailVersion) detailLoading.value = false
   }
 }
 
+const errorSummary = computed(() => {
+  const detail = selectedDetail.value
+  if (!detail || !isFailure(detail)) return ''
+  if (detail.diagnosis?.message) return detail.diagnosis.message
+  try {
+    const payload = JSON.parse(detail.respBody)
+    const message = payload?.error?.message || payload?.message
+    if (typeof message === 'string') return message.slice(0, 500)
+  } catch {
+    // A response body may be omitted or streamed.
+  }
+  return detail.trace?.errorMessage || `请求失败（HTTP ${detail.statusCode}），暂无错误摘要`
+})
+
+const keyEvents = computed(() => {
+  const events = selectedDetail.value?.trace?.events || []
+  const changes = events.filter((event) => ['retry_wait', 'fallback'].includes(event.stage))
+  return [
+    events.find((event) => event.stage === 'received'),
+    events.find((event) => event.stage === 'upstream'),
+    events.find((event) => event.stage === 'generating'),
+    ...changes.slice(0, 2),
+    events.find((event) => event.stage === 'completed'),
+  ].filter(Boolean).sort((a, b) => a.elapsedMs - b.elapsedMs)
+})
+
+function readableDuration(value) {
+  const text = String(value || '').replace(/(ms|h|m|s)/g, (unit) => ({
+    ms: ' 毫秒 ', s: ' 秒 ', m: ' 分钟 ', h: ' 小时 ',
+  })[unit]).trim()
+  return text || '暂无记录'
+}
+
+const formatCount = (value) => Number(value || 0).toLocaleString('zh-CN')
 async function selectRow(request) {
   const key = requestKey(request)
-  if (!key) return
-  if (selectedKey.value === key) {
-    selectedKey.value = null
-    selectedDetail.value = null
-    return
-  }
-  selectedKey.value = key
+  if (!key || key === selectedKey.value) return
   await loadDetail(key)
 }
 
-function selectRequestById(requestId) {
-  if (!requestId) return
-  const match = filtered.value.find((req) => req.id === requestId || req.createdAt === requestId || req.time === requestId)
-  if (match) {
-    selectedKey.value = requestKey(match)
-    loadDetail(requestKey(match))
-    emit('request-selected', requestId)
-    setTimeout(() => {
-      const row = document.querySelector('.data-table tbody tr.selected')
-      row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }, 100)
-  } else {
-    pendingSelectId.value = requestId
-    emit('request-selected', requestId)
-  }
-}
+watch(() => props.failureFilterVersion, (version) => {
+  if (!version) return
+  query.value = ''
+  activeStatus.value = 'err'
+}, { immediate: true })
 
-watch(() => props.selectedRequestId, (newId) => {
-  if (newId) {
-    selectRequestById(newId)
-  }
+watch(() => props.selectedRequestId, async (id) => {
+  if (!id) return
+  query.value = ''
+  activeStatus.value = 'all'
+  emit('request-selected', id)
+  loadDetail(id)
+  await nextTick()
+  requestList.value?.querySelector('.request-entry[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
 }, { immediate: true })
 
 watch(() => props.initialRequests, (nextRequests) => {
@@ -154,20 +190,13 @@ watch(() => props.initialRequests, (nextRequests) => {
   loading.value = false
 }, { deep: true })
 
-watch(() => requests.value.length, (newLength, oldLength) => {
-  if (newLength > 0 && oldLength === 0 && pendingSelectId.value) {
-    selectRequestById(pendingSelectId.value)
-    pendingSelectId.value = null
-  }
-})
-
 async function writeClipboard(text) {
   const value = text || ''
   try {
-    await ClipboardSetText(value)
+    if (!await ClipboardSetText(value)) throw new Error('Clipboard unavailable')
     return true
   } catch (e) {
-    await navigator.clipboard?.writeText(value)
+    await navigator.clipboard.writeText(value)
     return true
   }
 }
@@ -216,24 +245,22 @@ function formatDateTime(request) {
   return request.time || '-'
 }
 
-function rowSubText(request) {
-  return request?.hasReqBody ? '包含请求体' : '无请求体'
-}
-
 function setActiveDetailPane(pane) {
   activeDetailPane.value = pane
 }
 
 function activeViewer() {
-  return activeDetailPane.value === 'response' ? responseViewerRef.value : requestViewerRef.value
+  const viewer = activeDetailPane.value === 'response' ? responseViewerRef.value : requestViewerRef.value
+  return viewer?.[0] || viewer
 }
 
 function onGlobalKeydown(event) {
   if (!selectedKey.value) return
   const shortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f'
-  if (!shortcut) return
+  const viewer = activeViewer()
+  if (!shortcut || !viewer || !expanded.value[activeDetailPane.value]) return
   event.preventDefault()
-  activeViewer()?.toggleFinder?.()
+  viewer.toggleFinder?.()
 }
 
 onMounted(() => {
@@ -267,8 +294,8 @@ onUnmounted(() => {
     <section class="table-panel requests-panel">
       <div class="table-toolbar">
         <div class="toolbar-search-wrap">
-          <input v-model="query" class="search-input toolbar-search-input" type="search" placeholder="搜索路径、方法或状态码" />
-          <span class="muted toolbar-count">Showing {{ filtered.length }} of {{ requests.length }}</span>
+          <input v-model="query" class="search-input toolbar-search-input" type="search" placeholder="搜索路径、方法、模型或状态码" aria-label="搜索请求" />
+          <span class="muted toolbar-count">{{ filtered.length }} / {{ requests.length }} 条</span>
         </div>
         <div class="segmented">
           <button :class="{ active: activeStatus === 'all' }" type="button" @click="activeStatus = 'all'">全部</button>
@@ -278,57 +305,57 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div v-if="filtered.length > 0" class="table-scroll hidden-scrollbar">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Method</th>
-              <th>Path</th>
-              <th>Model</th>
-              <th>Status</th>
-              <th>Duration</th>
-              <th>Size</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="(request, index) in filtered"
-              :key="request.id || request.createdAt || `${request.time}-${index}`"
-              :class="{ selected: selectedKey === requestKey(request) }"
-              @click="selectRow(request)"
-            >
-              <td>{{ formatDateTime(request) }}</td>
-              <td><span class="method-chip">{{ request.method }}</span></td>
-              <td>
-                <div class="cell-main">{{ request.path }}</div>
-                <div class="cell-sub">{{ rowSubText(request) }}</div>
-              </td>
-              <td>{{ request.model || '-' }}</td>
-              <td><span class="status-chip" :class="statusClass(request.statusCode)">{{ request.statusCode }}</span></td>
-              <td>{{ request.duration }}</td>
-              <td>{{ request.size || '-' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-else-if="loading" class="empty-state">加载请求记录中...</div>
-      <div v-else class="empty-state">暂无匹配请求。</div>
+      <div class="request-split">
+        <div ref="requestList" class="request-list" role="region" aria-label="请求记录" tabindex="0">
+          <button v-for="request in filtered" :key="requestKey(request)" type="button"
+            class="request-entry" :aria-current="selectedKey === requestKey(request) ? 'true' : undefined"
+            @click="selectRow(request)">
+            <span class="request-row-meta">
+              <span class="status-chip" :class="statusClass(request)">{{ statusLabel(request) }} {{ request.statusCode }}</span>
+              <span>{{ request.duration || '—' }}</span>
+            </span>
+            <strong>{{ request.method }} {{ request.path }}</strong>
+            <small class="muted">{{ formatDateTime(request) }}<template v-if="request.model"> · {{ request.model }}</template></small>
+          </button>
+          <div v-if="!filtered.length" class="empty-state">{{ loading ? '正在加载请求…' : '暂无匹配请求' }}</div>
+        </div>
 
-      <div v-if="selectedKey" class="detail-panel hidden-scrollbar">
-        <div v-if="detailLoading" class="empty-state">加载完整请求详情中...</div>
-        <template v-else>
-          <div class="detail-section" v-if="selectedDetail?.trace?.id">
-            <h3>请求过程</h3>
-            <p>请求 ID：{{ selectedDetail.trace.id }}</p>
-            <p>请求模型：{{ selectedDetail.trace.requestedModel || '默认' }} · 实际模型：{{ selectedDetail.trace.actualModel || '未返回' }}</p>
-            <p>排队 {{ selectedDetail.trace.queueMs }} ms · 首个上游内容 {{ selectedDetail.trace.firstActivityMs ?? '未收到' }} ms</p>
-            <p>{{ selectedDetail.diagnosis?.message }} {{ selectedDetail.diagnosis?.action }}</p>
-            <div v-for="(event, i) in selectedDetail.trace.events" :key="i">{{ event.elapsedMs }} ms · {{ stageLabel(event.stage) }} {{ event.model }} <span v-if="event.waitMs">（等待 {{ event.waitMs }} ms）</span></div>
+        <div class="detail-panel" role="region" aria-label="请求详情" tabindex="0">
+          <div v-if="!selectedKey" class="empty-state">选择请求查看详情</div>
+          <div v-else-if="detailLoading" class="empty-state" role="status">正在加载请求详情…</div>
+          <div v-else-if="detailError" class="empty-state" role="alert">{{ detailError }}</div>
+          <template v-else-if="selectedDetail">
+          <div class="detail-section">
+            <h2 :class="{ 'request-error': errorSummary }">{{ errorSummary || statusLabel(selectedDetail) }} · 总耗时 {{ readableDuration(selectedDetail.duration) }}</h2>
+            <p class="muted">{{ selectedDetail.method }} {{ selectedDetail.path }}<template v-if="selectedDetail.model"> · {{ selectedDetail.model }}</template></p>
+            <p v-if="selectedDetail.trace?.usageKnown || selectedDetail.inputTokens || selectedDetail.outputTokens">
+              输入 {{ formatCount(selectedDetail.inputTokens) }} / 输出 {{ formatCount(selectedDetail.outputTokens) }} Token
+            </p>
+            <p v-if="errorSummary && selectedDetail.diagnosis?.action">{{ selectedDetail.diagnosis.action }}</p>
           </div>
-          <div class="detail-section" v-if="selectedDetail?.trace?.upstreamAttempts?.length">
-            <h3>上游工具诊断</h3>
-            <p>包含校验前的上游输出与纠偏结果；本地默认完整保留正文与工具参数，不包含单独的思考正文。</p>
+          <div class="detail-section" v-if="selectedDetail.trace?.id">
+            <h3>请求过程</h3>
+            <p>排队 {{ readableDuration(selectedDetail.trace.queueMs + 'ms') }} ·
+              {{ selectedDetail.trace.firstActivityMs == null ? '未收到上游内容' : '从接收到上游首次返回 ' + readableDuration(selectedDetail.trace.firstActivityMs + 'ms') }}</p>
+            <ol v-if="keyEvents.length" class="request-events">
+              <li v-for="(event, i) in keyEvents" :key="i">
+                {{ stageLabel(event.stage) }} · {{ readableDuration(event.elapsedMs + 'ms') }}
+                <span v-if="event.waitMs">（等待 {{ readableDuration(event.waitMs + 'ms') }}）</span>
+              </li>
+            </ol>
+          </div>
+          <details :key="selectedKey + '-metadata'">
+            <summary>技术详情和完整时间线</summary>
+            <p>HTTP {{ selectedDetail.statusCode }}<template v-if="selectedDetail.size"> · 报文大小 {{ selectedDetail.size }}</template></p>
+            <template v-if="selectedDetail.trace?.id">
+              <p>请求 ID {{ selectedDetail.trace.id }}</p>
+              <p>请求模型 {{ selectedDetail.trace.requestedModel || '默认' }} · 实际模型 {{ selectedDetail.trace.actualModel || '未返回' }}</p>
+              <div v-for="(event, i) in selectedDetail.trace.events" :key="i">{{ readableDuration(event.elapsedMs + 'ms') }} · {{ stageLabel(event.stage) }} {{ event.model }} <span v-if="event.waitMs">（等待 {{ readableDuration(event.waitMs + 'ms') }}）</span></div>
+            </template>
+          </details>
+          <details :key="selectedKey + '-upstream'" v-if="selectedDetail.trace?.upstreamAttempts?.length" @toggle="expanded.upstream = $event.target.open">
+            <summary>上游工具诊断与原始报文</summary>
+            <div v-if="expanded.upstream">
             <div v-for="(attempt, i) in selectedDetail.trace.upstreamAttempts" :key="i">
               <p>{{ i + 1 }} · {{ attempt.phase }} · {{ attempt.model }} · {{ attempt.outcome }} · {{ attempt.repair }}</p>
               <p>{{ attempt.error }} · 输入 {{ attempt.inputTokens }} / 输出 {{ attempt.outputTokens }} token<span v-if="attempt.usageEstimated">（估算）</span> · 原始输出 {{ attempt.outputBytes }} bytes</p>
@@ -337,40 +364,24 @@ onUnmounted(() => {
               <h4>上游输出</h4>
               <JsonViewer :body="attempt.output" empty-text="正文未保留（日志策略）" />
             </div>
-          </div>
-          <div class="detail-section">
-            <div class="detail-toolbar">
-              <h3>请求内容</h3>
-              <div class="detail-actions">
-                <button type="button" class="ghost-button" @click="copyText(selectedDetail?.reqBody, '请求内容')">
-                  复制
-                </button>
-              </div>
             </div>
-            <JsonViewer
-              ref="requestViewerRef"
-              :body="selectedDetail?.reqBody"
-              empty-text="空请求体"
-              @activated="setActiveDetailPane('request')"
-            />
-          </div>
-          <div class="detail-section">
-            <div class="detail-toolbar">
-              <h3>响应内容</h3>
-              <div class="detail-actions">
-                <button type="button" class="ghost-button" @click="copyText(selectedDetail?.respBody, '响应内容')">
-                  复制
-                </button>
+          </details>
+          <details v-for="pane in ['request', 'response']" :key="selectedKey + pane"
+            @toggle="expanded[pane] = $event.target.open; setActiveDetailPane(pane)">
+            <summary>{{ pane === 'request' ? '原始请求' : '原始响应' }}</summary>
+            <div v-if="expanded[pane]" class="detail-section">
+              <div class="detail-toolbar">
+                <button type="button" class="ghost-button"
+                  @click="copyText(pane === 'request' ? selectedDetail.reqBody : selectedDetail.respBody, pane === 'request' ? '请求内容' : '响应内容')">复制</button>
               </div>
+              <JsonViewer v-if="pane === 'request'" ref="requestViewerRef" :body="selectedDetail.reqBody"
+                empty-text="无请求正文" @activated="setActiveDetailPane('request')" />
+              <JsonViewer v-else ref="responseViewerRef" :body="selectedDetail.respBody"
+                empty-text="无响应正文" @activated="setActiveDetailPane('response')" />
             </div>
-            <JsonViewer
-              ref="responseViewerRef"
-              :body="selectedDetail?.respBody"
-              empty-text="空响应体"
-              @activated="setActiveDetailPane('response')"
-            />
-          </div>
+          </details>
         </template>
+        </div>
       </div>
     </section>
 
@@ -384,3 +395,60 @@ onUnmounted(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.requests-page {
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.requests-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.request-split {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) minmax(0, 2fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.request-list, .requests-panel .detail-panel {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.request-list { border-inline-end: 1px solid var(--line); }
+.request-list:focus-visible, .detail-panel:focus-visible { outline-offset: -2px; }
+.request-entry {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.request-entry:hover, .request-entry[aria-current] { background: rgba(92, 128, 188, .16); }
+.request-entry[aria-current] { box-shadow: inset 3px 0 #6387ca; }
+.request-entry:focus-visible { outline-offset: -3px; }
+.request-row-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.requests-panel .detail-panel { min-width: 0; overflow-wrap: anywhere; }
+.detail-panel h2 { margin: 0 0 8px; font-size: 16px; }
+.detail-panel p { margin: 6px 0; }
+.detail-panel details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.detail-panel summary { cursor: pointer; font-weight: 600; }
+.request-events { margin: 4px 0; padding-inline-start: 22px; }
+.request-events li + li { margin-top: 4px; }
+.request-error { background: rgba(214, 65, 65, .12); padding: 8px; border-radius: 6px; }
+@media (max-width: 880px) {
+  .request-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, min(30%, 180px)) minmax(0, 1fr);
+  }
+  .request-list { border-inline-end: 0; }
+}
+</style>

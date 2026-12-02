@@ -128,6 +128,7 @@ type ChatResult struct {
 	InputTokensEstimated  bool
 	OutputTokensEstimated bool
 	CachedTokens          int
+	CacheUsageKnown       bool
 	ReasoningTokens       int
 	RequestID             string
 	CredentialSrc         string
@@ -470,6 +471,7 @@ func buildChatResult(
 		result.OutputTokens = estimator.EstimateTokensOrZero(output)
 	}
 	result.CachedTokens = min(result.InputTokens, max(0, usage.cacheReadTokens()))
+	result.CacheUsageKnown = !result.InputTokensEstimated && usage.cacheReported()
 	if usage != nil && usage.CompletionTokensDetails != nil {
 		result.ReasoningTokens = usage.reasoningTokens()
 	} else {

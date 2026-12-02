@@ -86,6 +86,10 @@ func defaultWindowHeight() int {
 }
 
 func appMenu(app *App) *menu.Menu {
+	if goruntime.GOOS == "windows" {
+		return nil
+	}
+
 	quitAccelerator := keys.OptionOrAlt("f4")
 	closeWindowAccelerator := keys.CmdOrCtrl("w")
 	minimizeWindowAccelerator := keys.CmdOrCtrl("m")

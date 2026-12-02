@@ -1,23 +1,19 @@
 <script setup>
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import Dashboard from './views/Dashboard.vue'
-import Logs from './views/Logs.vue'
-import Models from './views/Models.vue'
+import Usage from './views/Usage.vue'
 import Requests from './views/Requests.vue'
-import Settings from './views/Settings.vue'
-import Diagnostics from './views/Diagnostics.vue'
-import Clients from './views/Clients.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import { ClipboardSetText } from '../wailsjs/runtime'
-import { ChooseFeedbackExportPath, ClearLogs, ExportFeedbackBundle, ForceQuitApp, GetAppVersion, GetLogSummaries, GetRequestSummaries, GetStatus, HideWindow, MinimizeWindow, OpenPathInFileManager } from '../wailsjs/go/main/App.js'
+import { ChooseFeedbackExportPath, ExportFeedbackBundle, ForceQuitApp, GetAppVersion, GetRequestSummaries, HideWindow, MinimizeWindow, OpenPathInFileManager } from '../wailsjs/go/main/App.js'
 import lingmaIcon from './assets/images/lingma-icon.png'
 import qoderCNIcon from './assets/images/qodercn-mark.png'
 import { safeEventsOff, safeEventsOn, safeInvoke } from './utils/wailsSafe'
 
 const currentTab = ref('dashboard')
 const selectedRequestId = ref(null)
+const failureFilterVersion = ref(0)
 const requestSnapshot = ref([])
-const logs = ref([])
 const status = ref({ running: false, addr: '', models: 0 })
 const appVersion = ref('dev')
 const toast = ref('')
@@ -58,22 +54,10 @@ let toastTimer = null
 let requestsRefreshTimer = null
 
 const navigation = [
-  { key: 'dashboard', label: '仪表盘', icon: 'bi-house-door' },
+  { key: 'dashboard', label: '概览', icon: 'bi-house-door' },
   { key: 'requests', label: '请求流', icon: 'bi-file-earmark-text' },
-  { key: 'models', label: '模型', icon: 'bi-box' },
-  { key: 'settings', label: '设置', icon: 'bi-gear' },
- { key: 'diagnostics', label: '诊断', icon: 'bi-heart-pulse' },
- { key:'clients', label:'客户端', icon:'bi-plug' },
-  { key: 'logs', label: '日志', icon: 'bi-terminal' },
+  { key: 'usage', label: '用量分析', icon: 'bi-bar-chart' },
 ]
-
-function addLog(level, message, source = 'app') {
-  const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
-  logs.value.unshift({ time, level, source, message })
-  if (logs.value.length > 500) {
-    logs.value = logs.value.slice(0, 500)
-  }
-}
 
 function showToast(message) {
   toast.value = message
@@ -83,18 +67,17 @@ function showToast(message) {
   }, 2200)
 }
 
-async function clearLocalLogs() {
-  await safeInvoke(() => ClearLogs(), undefined, 'ClearLogs unavailable in app shell')
-  logs.value = []
-}
-
 function setStatus(nextStatus) {
   status.value = nextStatus
 }
 
 function handleNotice(message) {
   showToast(message)
-  addLog('info', message)
+}
+
+function openFailures() {
+  failureFilterVersion.value++
+  currentTab.value = 'requests'
 }
 
 function handleOpenRequestDetail(requestId) {
@@ -136,14 +119,6 @@ function themeIcon() {
   return themeMode.value === 'dark' ? 'bi-moon-stars' : 'bi-sun'
 }
 
-async function refreshStatus() {
-  try {
-    status.value = await GetStatus()
-  } catch (e) {
-    addLog('error', '状态刷新失败：' + (e.message || String(e)))
-  }
-}
-
 async function primeRequests() {
   const items = await safeInvoke(() => GetRequestSummaries(), [], 'GetRequestSummaries unavailable in app shell')
   requestSnapshot.value = Array.isArray(items) ? items : []
@@ -158,13 +133,6 @@ function scheduleRequestSnapshotRefresh() {
   }, 180)
 }
 
-async function copyEndpoint() {
-  if (!status.value.addr) return
-  const value = `http://${status.value.addr}`
-  await navigator.clipboard?.writeText(value)
-  handleNotice('已复制接口地址：' + value)
-}
-
 async function forceQuitApp() {
   if (forceQuitting.value) return
   forceQuitting.value = true
@@ -174,7 +142,7 @@ async function forceQuitApp() {
     await ForceQuitApp()
   } catch (e) {
     forceQuitting.value = false
-    addLog('error', '退出应用失败：' + (e.message || String(e)))
+    showToast('退出应用失败：' + (e.message || String(e)))
   }
 }
 
@@ -217,7 +185,7 @@ async function chooseFeedbackPath() {
       feedbackForm.savePath = path
     }
   } catch (e) {
-    addLog('error', '选择反馈包保存位置失败：' + (e.message || String(e)))
+    showToast('选择反馈包保存位置失败：' + (e.message || String(e)))
   }
 }
 
@@ -234,7 +202,7 @@ async function exportFeedbackBundle() {
     feedbackStep.value = 'result'
     handleNotice('反馈日志包已生成')
   } catch (e) {
-    addLog('error', '导出反馈日志包失败：' + (e.message || String(e)))
+    showToast('导出反馈日志包失败：' + (e.message || String(e)))
     showToast('导出反馈日志包失败')
   } finally {
     feedbackBusy.value = false
@@ -246,7 +214,7 @@ async function openFeedbackFolder() {
   try {
     await OpenPathInFileManager(feedbackResult.value.zipPath)
   } catch (e) {
-    addLog('error', '打开反馈包目录失败：' + (e.message || String(e)))
+    showToast('打开反馈包目录失败：' + (e.message || String(e)))
   }
 }
 
@@ -259,7 +227,7 @@ async function copyValue(value, label) {
       await navigator.clipboard?.writeText(value || '')
       showToast(`已复制${label}`)
     } catch (fallbackError) {
-      addLog('error', `${label}复制失败：` + (fallbackError.message || String(fallbackError)))
+      showToast(`${label}复制失败：` + (fallbackError.message || String(fallbackError)))
     }
   }
 }
@@ -287,7 +255,7 @@ function handleAppShortcut(event) {
     const active = document.activeElement
     const isEditable = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)
     if (!isEditable) {
-      const panel = document.querySelector('.log-list, .request-list, .detail-panel')
+      const panel = document.querySelector('.request-list, .detail-panel')
       if (panel) {
         event.preventDefault()
         const range = document.createRange()
@@ -306,29 +274,10 @@ onMounted(() => {
   systemThemeQuery = window.matchMedia?.('(prefers-color-scheme: dark)')
   systemThemeQuery?.addEventListener?.('change', applyTheme)
   applyTheme()
-  refreshStatus()
   safeInvoke(() => GetAppVersion(), 'dev', 'GetAppVersion unavailable in app shell').then((value) => {
     if (value) appVersion.value = value
   })
   primeRequests()
-  GetLogSummaries().then((items) => {
-    logs.value = Array.isArray(items) ? items : []
-  }).catch(() => {})
-  safeEventsOn('models:updated', (data) => {
-    status.value.models = Array.isArray(data) ? data.length : status.value.models
-    addLog('info', `模型列表已更新：${status.value.models} 个模型`)
-  })
-  safeEventsOn('log', (data) => {
-    if (data.time && data.message !== undefined) {
-      logs.value.unshift(data)
-      if (logs.value.length > 500) logs.value = logs.value.slice(0, 500)
-    } else {
-      addLog(data.level || 'info', data.message || '', data.source || 'app')
-    }
-  })
-  safeEventsOn('logs:updated', (data) => {
-    logs.value = Array.isArray(data) ? data : []
-  })
   safeEventsOn('quit:confirm', (message) => {
     showToast(message || '再按一次退出快捷键将停止代理并退出应用')
   })
@@ -348,9 +297,6 @@ onUnmounted(() => {
   clearTimeout(toastTimer)
   clearTimeout(requestsRefreshTimer)
   systemThemeQuery?.removeEventListener?.('change', applyTheme)
-  safeEventsOff('models:updated')
-  safeEventsOff('log')
-  safeEventsOff('logs:updated')
   safeEventsOff('quit:confirm')
   safeEventsOff('app:confirm-force-quit')
   safeEventsOff('status:updated')
@@ -361,7 +307,7 @@ onUnmounted(() => {
 <template>
   <div class="app-shell">
     <aside class="sidebar">
-      <button class="brand" type="button" @click="handleBrandClick">
+      <button class="brand" type="button" aria-label="Lingma Proxy 概览" @click="handleBrandClick">
         <span class="brand-mark brand-mark-duo" :class="[{ flipped: brandFlipped, animating: brandAnimating }, brandFlipDirection]" title="Lingma / QoderCN">
           <span class="brand-card brand-icon-lingma">
             <img :src="lingmaIcon" alt="" />
@@ -382,6 +328,9 @@ onUnmounted(() => {
           :key="item.key"
           class="nav-item"
           :class="{ active: currentTab === item.key }"
+          :aria-current="currentTab === item.key ? 'page' : undefined"
+          :aria-label="item.label"
+          :title="item.label"
           type="button"
           @click="currentTab = item.key"
         >
@@ -395,7 +344,7 @@ onUnmounted(() => {
       <div class="sidebar-status">
         <span class="status-dot" :class="{ running: status.running }"></span>
         <div>
-          <strong>{{ status.running ? 'Proxy Running' : 'Proxy Stopped' }}</strong>
+          <strong>{{ status.running ? '运行中' : '已停止' }}</strong>
           <small>v{{ appVersion }}</small>
         </div>
       </div>
@@ -405,15 +354,6 @@ onUnmounted(() => {
       <header class="topbar">
         <span class="topbar-spacer" aria-hidden="true"></span>
         <div class="topbar-actions">
-          <button class="icon-button" type="button" title="刷新状态" @click="refreshStatus">
-            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-          </button>
-          <button class="icon-button" type="button" title="复制接口地址" @click="copyEndpoint">
-            <i class="bi bi-copy" aria-hidden="true"></i>
-          </button>
-          <button class="icon-button" type="button" title="设置" @click="currentTab = 'settings'">
-            <i class="bi bi-gear" aria-hidden="true"></i>
-          </button>
           <button class="icon-button feedback-icon-button" type="button" title="反馈问题" @click="openFeedbackDialog">
             <i class="bi bi-bug" aria-hidden="true"></i>
           </button>
@@ -431,27 +371,21 @@ onUnmounted(() => {
           <Dashboard
             v-if="currentTab === 'dashboard'"
             :shell-status="status"
-            @log="addLog"
-            @status="setStatus"
             @notice="handleNotice"
-            @open-settings="currentTab = 'settings'"
-            @open-requests="currentTab = 'requests'"
-            @open-models="currentTab = 'models'"
+            @status="setStatus"
+            @open-failures="openFailures"
             @open-request-detail="handleOpenRequestDetail"
           />
           <Requests
             v-else-if="currentTab === 'requests'"
             :selected-request-id="selectedRequestId"
+            :failure-filter-version="failureFilterVersion"
             :initial-requests="requestSnapshot"
             @notice="handleNotice"
             @request-selected="handleRequestSelectionAck"
           />
+          <Usage v-else-if="currentTab === 'usage'" />
         </KeepAlive>
-        <Models v-if="currentTab === 'models'" @log="addLog" @status="setStatus" @notice="handleNotice" />
-        <Settings v-else-if="currentTab === 'settings'" @log="addLog" @status-refresh="refreshStatus" />
-        <Diagnostics v-else-if="currentTab === 'diagnostics'" />
- <Clients v-else-if="currentTab === 'clients'" />
- <Logs v-else-if="currentTab === 'logs'" :logs="logs" @clear="clearLocalLogs" @notice="handleNotice" />
       </main>
     </section>
     <div v-if="toast" class="toast">{{ toast }}</div>
@@ -587,3 +521,21 @@ onUnmounted(() => {
     />
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 720px) {
+  .app-shell { grid-template-columns: 56px minmax(0, 1fr); }
+  .sidebar {
+    position: static;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px 5px;
+    overflow: auto;
+  }
+  .brand { justify-content: center; padding: 4px 0; }
+  .brand > span:last-child, .nav-item > span:last-child { display: none; }
+  .nav-list { display: grid; gap: 4px; }
+  .nav-item { justify-content: center; width: 100%; padding: 0; }
+  .topbar, .view-stage { padding: 10px; }
+}
+</style>

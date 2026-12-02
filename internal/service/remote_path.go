@@ -210,6 +210,7 @@ func (s *Service) generateRemoteWithModel(
 		InputTokensEstimated:  remoteResult.InputTokensEstimated,
 		OutputTokensEstimated: remoteResult.OutputTokensEstimated,
 		CachedTokens:          remoteResult.CachedTokens,
+		CacheUsageKnown:       remoteResult.CacheUsageKnown,
 		ReasoningTokens:       remoteResult.ReasoningTokens,
 		SessionID:             "",
 		RequestID:             remoteResult.RequestID,

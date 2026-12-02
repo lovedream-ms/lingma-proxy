@@ -686,3 +686,40 @@ func TestBuildBodyLeavesDefaultEffortToUpstream(t *testing.T) {
 		t.Fatal("invalid effort accepted")
 	}
 }
+
+func TestRemoteCacheUsageReported(t *testing.T) {
+	decode := func(raw string) *remoteUsage {
+		t.Helper()
+		var usage remoteUsage
+		if err := json.Unmarshal([]byte(raw), &usage); err != nil {
+			t.Fatal(err)
+		}
+		return &usage
+	}
+	for _, raw := range []string{
+		`{"prompt_tokens_details":{"cached_tokens":0}}`,
+		`{"input_tokens_details":{"cached_tokens":0}}`,
+		`{"cached_tokens":0}`,
+	} {
+		usage := decode(raw)
+		if !usage.cacheReported() || usage.cacheReadTokens() != 0 {
+			t.Fatalf("explicit zero was lost: %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		`{"prompt_tokens_details":{}}`,
+		`{"input_tokens_details":{"cached_tokens":null}}`,
+		`{"cached_tokens":null}`,
+	} {
+		if decode(raw).cacheReported() {
+			t.Fatalf("expected unknown cache usage: %s", raw)
+		}
+	}
+	start := decode(`{"prompt_tokens":250,"prompt_tokens_details":{"cached_tokens":100}}`)
+	for _, raw := range []string{`{"completion_tokens":20}`, `{"prompt_tokens_details":{}}`} {
+		merged := mergeRemoteUsage(start, decode(raw))
+		if !merged.cacheReported() || merged.cacheReadTokens() != 100 {
+			t.Fatalf("partial frame erased cache usage: %s", raw)
+		}
+	}
+}

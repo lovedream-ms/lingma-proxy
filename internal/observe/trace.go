@@ -32,12 +32,14 @@ type UpstreamAttempt struct {
 type Snapshot struct {
 	UpstreamAttempts []UpstreamAttempt `json:"upstreamAttempts,omitempty"`
 
-	InputTokens  int    `json:"inputTokens"`
-	OutputTokens int    `json:"outputTokens"`
-	UsageKnown   bool   `json:"usageKnown"`
-	ErrorCode    string `json:"errorCode,omitempty"`
-	ErrorMessage string `json:"errorMessage,omitempty"`
-	Action       string `json:"action,omitempty"`
+	InputTokens     int    `json:"inputTokens"`
+	OutputTokens    int    `json:"outputTokens"`
+	UsageKnown      bool   `json:"usageKnown"`
+	CachedTokens    int    `json:"cachedTokens,omitempty"`
+	CacheUsageKnown bool   `json:"cacheUsageKnown,omitempty"`
+	ErrorCode       string `json:"errorCode,omitempty"`
+	ErrorMessage    string `json:"errorMessage,omitempty"`
+	Action          string `json:"action,omitempty"`
 
 	ID              string  `json:"id"`
 	Path            string  `json:"path"`
@@ -111,13 +113,15 @@ func Emit(ctx context.Context, stage, model string, wait time.Duration) {
 	}
 }
 
-func Usage(ctx context.Context, input, output int) {
+func Usage(ctx context.Context, input, output, cached int, cacheKnown bool) {
 	if t, ok := ctx.Value(contextKey{}).(*Trace); ok {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.data.InputTokens = max(0, input)
 		t.data.OutputTokens = max(0, output)
 		t.data.UsageKnown = true
+		t.data.CacheUsageKnown = cacheKnown
+		t.data.CachedTokens = min(t.data.InputTokens, max(0, cached))
 	}
 }
 

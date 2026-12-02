@@ -134,6 +134,7 @@ type ChatResult struct {
 	UsedTokens            int
 	LimitTokens           int
 	CachedTokens          int
+	CacheUsageKnown       bool
 	ReasoningTokens       int
 	ThinkingDuration      int64
 	PipePath              string
@@ -330,7 +331,7 @@ func (s *Service) Generate(ctx context.Context, req ChatRequest) (result *ChatRe
 			result.StartTime = started
 			result.EndTime = time.Now()
 			s.completeContextUsage(result)
-			observe.Usage(ctx, result.InputTokens, result.OutputTokens)
+			observe.Usage(ctx, result.InputTokens, result.OutputTokens, result.CachedTokens, result.CacheUsageKnown)
 		}
 	}()
 
@@ -381,7 +382,7 @@ func (s *Service) GenerateStream(ctx context.Context, req ChatRequest) (<-chan S
 			result.FirstTokenTime = firstToken
 			result.EndTime = time.Now()
 			s.completeContextUsage(result)
-			observe.Usage(ctx, result.InputTokens, result.OutputTokens)
+			observe.Usage(ctx, result.InputTokens, result.OutputTokens, result.CachedTokens, result.CacheUsageKnown)
 		}
 		close(events)
 		done <- StreamResult{Result: result, Err: err}
